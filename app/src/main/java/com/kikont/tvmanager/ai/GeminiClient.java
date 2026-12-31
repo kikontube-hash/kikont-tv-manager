@@ -37,6 +37,12 @@ public class GeminiClient {
             "gemini-3.1-flash-lite-image"
     );
 
+    private static final List<String> TTS_MODELS = Arrays.asList(
+            "gemini-3.8-flash-lite-tts",
+            "gemini-3.8-flash-tts",
+            "gemini-2.5-flash-preview-tts"
+    );
+
     private final OkHttpClient client = new OkHttpClient.Builder()
             .connectTimeout(25, TimeUnit.SECONDS)
             .readTimeout(75, TimeUnit.SECONDS)
@@ -132,6 +138,64 @@ public class GeminiClient {
         } catch (Exception e) {
             return new Result(false, "", null, "", e.getMessage());
         }
+    }
+
+    public Result generateSpeech(String apiKey, String text) {
+        if (apiKey == null || apiKey.trim().isEmpty() || text == null || text.trim().isEmpty()) {
+            return new Result(false, "", null, "", "لا يوجد مفتاح أو نص");
+        }
+        String lastError = "";
+        for (String model : TTS_MODELS) {
+            try {
+                JSONObject body = new JSONObject();
+                body.put("contents", new JSONArray().put(
+                        new JSONObject().put("parts", new JSONArray().put(
+                                new JSONObject().put("text", text.trim())))));
+                body.put("generationConfig", new JSONObject()
+                        .put("responseModalities", new JSONArray().put("AUDIO"))
+                        .put("speechConfig", new JSONObject().put("voiceConfig",
+                                new JSONObject().put("prebuiltVoiceConfig",
+                                        new JSONObject().put("voiceName", "Kore")))));
+
+                String url = BASE_URL + model + ":generateContent?key=" + apiKey.trim();
+                Request req = new Request.Builder()
+                        .url(url)
+                        .post(RequestBody.create(body.toString(), JSON_TYPE))
+                        .build();
+
+                try (Response resp = client.newCall(req).execute()) {
+                    String respStr = resp.body() != null ? resp.body().string() : "";
+                    if (!resp.isSuccessful()) {
+                        lastError = "HTTP " + resp.code() + ": " + extractErr(respStr);
+                        continue;
+                    }
+                    JSONObject json = new JSONObject(respStr);
+                    JSONArray candidates = json.optJSONArray("candidates");
+                    if (candidates != null && candidates.length() > 0) {
+                        JSONObject content = candidates.getJSONObject(0).optJSONObject("content");
+                        if (content != null) {
+                            JSONArray respParts = content.optJSONArray("parts");
+                            if (respParts != null) {
+                                for (int i = 0; i < respParts.length(); i++) {
+                                    JSONObject p = respParts.getJSONObject(i);
+                                    if (p.has("inlineData")) {
+                                        JSONObject inline = p.getJSONObject("inlineData");
+                                        String b64 = inline.optString("data", "");
+                                        String mime = inline.optString("mimeType", "audio/L16;rate=24000");
+                                        if (!b64.isEmpty()) {
+                                            return new Result(true, mime, Base64.decode(b64, Base64.DEFAULT), model, "");
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } catch (Exception e) {
+                lastError = e.getMessage();
+            }
+        }
+        return new Result(false, "", null, "", lastError);
     }
 
     public Result generateImage(String apiKey, String prompt, byte[] refImage) {
