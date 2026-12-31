@@ -5,6 +5,7 @@ import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.media.AudioManager;
+import android.os.Build;
 import android.view.KeyEvent;
 
 import com.google.zxing.BarcodeFormat;
@@ -170,6 +171,11 @@ public class QrCompanionServer {
                 } else if (low.startsWith("x-file-name:")) {
                     try { xFileName = URLDecoder.decode(line.substring(12).trim(), "UTF-8"); } catch (Exception ignored) {}
                 }
+            }
+
+            if ("GET".equals(method) && "/api/ping".equals(path)) {
+                sendText(out, 200, "text/plain; charset=UTF-8", "KIKONT_TV|" + Build.MODEL, null);
+                return;
             }
 
             String validToken = vault.getOrCreatePairingToken();
@@ -445,11 +451,6 @@ public class QrCompanionServer {
                 + ".row{display:flex;gap:8px;}.row button{flex:1;}"
                 + ".box{background:#0F172A;border:1px solid #22C55E;padding:10px;border-radius:10px;margin-top:8px;white-space:pre-line;font-size:14px;}"
                 + "#status{background:#14532D;padding:10px;border-radius:10px;margin-bottom:10px;display:none;text-align:center;}"
-                + ".micBtn{width:100%;padding:20px 16px;font-size:18px;border-radius:18px;background:linear-gradient(135deg,#0284C7,#38BDF8);color:#0F172A;font-weight:bold;border:2px solid #7DD3FC;box-shadow:0 0 18px rgba(56,189,248,0.45);transition:all 0.25s ease;}"
-                + ".micBtn.rec{background:linear-gradient(135deg,#DC2626,#EF4444);color:#FFF;border-color:#FCA5A5;animation:micPulse 1s infinite;}"
-                + ".micBtn.busy{background:linear-gradient(135deg,#D97706,#FACC15);color:#0F172A;border-color:#FEF08A;box-shadow:0 0 24px rgba(250,204,21,0.7);}"
-                + ".micBtn.done{background:linear-gradient(135deg,#16A34A,#22C55E);color:#0F172A;border-color:#86EFAC;box-shadow:0 0 28px rgba(34,197,94,0.85);}"
-                + "@keyframes micPulse{0%{box-shadow:0 0 10px rgba(239,68,68,0.6);transform:scale(1);}50%{box-shadow:0 0 36px rgba(239,68,68,1);transform:scale(1.03);}100%{box-shadow:0 0 10px rgba(239,68,68,0.6);transform:scale(1);}}"
                 + "</style></head><body>"
                 + "<h2>📺 ريموت Kikont TV Manager</h2>"
                 + "<div id='status'></div>"
@@ -459,12 +460,6 @@ public class QrCompanionServer {
                 + "<input id='pinIn' type='number' placeholder='4 أرقام'>"
                 + "<button onclick='doPair()'>🔗 اقتران دائم</button></div>"
                 + "<div id='appBox' style='display:none'>"
-                + "<div class='card'><h3>🎙️ المساعد الصوتي المباشر للتلفاز</h3>"
-                + "<button id='bigMicBtn' class='micBtn' onclick='togglePhoneMic()'>🎤 اضغط للتحدث وتنفيذ الأمر</button>"
-                + "<input id='audioIn' type='file' accept='audio/*' capture='microphone' style='display:none' onchange='uploadPickedAudio(this.files[0])'>"
-                + "<div id='voiceResult' class='box' style='display:none'></div>"
-                + "<input id='cmdIn' type='text' style='margin-top:10px' oninput=\"syncType('cmd',this.value)\" placeholder='أو اكتب هنا ليظهر فوراً على شاشة التلفاز...'>"
-                + "<button class='ok' onclick='sendCmd()'>🚀 إرسال النص للتلفاز</button></div>"
                 + "<div class='card'><h3>🎮 الريموت الكامل</h3>"
                 + "<div class='dpad'>"
                 + "<div></div><button onclick=\"rk('DPAD_UP')\">▲</button><div></div>"
@@ -474,6 +469,9 @@ public class QrCompanionServer {
                 + "<div class='row'><button onclick=\"rk('BACK')\">↩️ رجوع</button><button onclick=\"rk('HOME')\">🏠 الرئيسية</button><button onclick=\"rk('PLAY_PAUSE')\">⏯️</button></div>"
                 + "<div class='row'><button onclick=\"rk('VOL_DOWN')\">🔉 -</button><button onclick=\"rk('MUTE')\">🔇</button><button onclick=\"rk('VOL_UP')\">🔊 +</button></div>"
                 + "</div>"
+                + "<div class='card'><h3>✍️ كتابة متزامنة مع التلفاز</h3>"
+                + "<input id='cmdIn' type='text' oninput=\"syncType('cmd',this.value)\" placeholder='اكتب هنا ليظهر فوراً على شاشة التلفاز...'>"
+                + "<button class='ok' onclick='sendCmd()'>🚀 إرسال النص للتلفاز</button></div>"
                 + "<div class='card'><h3>🔑 المفاتيح (حفظ + فحص مباشر)</h3>"
                 + "<input id='gKey' type='password' oninput=\"syncType('key','جارٍ كتابة/لصق مفتاح Gemini على الهاتف...')\" placeholder='الصق مفتاح Gemini هنا'>"
                 + "<input id='sKey' type='password' oninput=\"syncType('key','جارٍ كتابة/لصق مفتاح Serper على الهاتف...')\" placeholder='الصق مفتاح Serper (اختياري)'>"
@@ -497,38 +495,6 @@ public class QrCompanionServer {
                 + "async function doPair(){let p=document.getElementById('pinIn').value;let r=await fetch('/api/pair',{method:'POST',body:'pin='+encodeURIComponent(p)});if(r.ok){tok=await r.text();localStorage.setItem('kikont_pair',tok);ui();msg('✅ تم الاقتران الدائم!');}else{msg('❌ رمز غير صحيح');}}"
                 + "async function rk(k){let r=await fetch('/api/remote',{method:'POST',headers:{'X-Pair-Token':tok},body:'key='+k});if(r.status===403){tok='';localStorage.removeItem('kikont_pair');ui();}}"
                 + "async function sendCmd(){let c=document.getElementById('cmdIn').value;if(!c)return;let r=await fetch('/api/command',{method:'POST',headers:{'X-Pair-Token':tok},body:'cmd='+encodeURIComponent(c)});document.getElementById('cmdIn').value='';msg(await r.text());}"
-                + "let mediaRec=null,chunks=[],isRec=false;"
-                + "function setMicState(cls,label){let b=document.getElementById('bigMicBtn');b.className='micBtn'+(cls?' '+cls:'');b.innerText=label;}"
-                + "async function togglePhoneMic(){"
-                + "  if(isRec && mediaRec){isRec=false;mediaRec.stop();return;}"
-                + "  if(navigator.mediaDevices && navigator.mediaDevices.getUserMedia){"
-                + "    try{"
-                + "      let stream=await navigator.mediaDevices.getUserMedia({audio:true});"
-                + "      chunks=[];let mime=MediaRecorder.isTypeSupported('audio/webm')?'audio/webm':'audio/mp4';"
-                + "      mediaRec=new MediaRecorder(stream,{mimeType:mime});"
-                + "      mediaRec.ondataavailable=e=>{if(e.data.size>0)chunks.push(e.data);};"
-                + "      mediaRec.onstop=async()=>{"
-                + "        stream.getTracks().forEach(t=>t.stop());"
-                + "        let ext=mime.includes('webm')?'.webm':'.m4a';"
-                + "        let blob=new Blob(chunks,{type:mime});"
-                + "        await sendAudioBlob(blob,'voice'+ext);"
-                + "      };"
-                + "      mediaRec.start();isRec=true;"
-                + "      setMicState('rec','⏹️ جارٍ التسجيل... اضغط للإيقاف والتنفيذ');"
-                + "    }catch(e){document.getElementById('audioIn').click();}"
-                + "  }else{setMicState('rec','🎙️ سجّل صوتك من نافذة الهاتف...');document.getElementById('audioIn').click();}"
-                + "}"
-                + "function uploadPickedAudio(f){if(!f){setMicState('','🎤 اضغط للتحدث وتنفيذ الأمر');return;}sendAudioBlob(f,f.name||'voice.m4a');}"
-                + "async function sendAudioBlob(blob,fname){"
-                + "  setMicState('busy','⏳ جارٍ الإرسال والتنفيذ على التلفاز...');"
-                + "  try{"
-                + "    let r=await fetch('/api/upload_audio',{method:'POST',headers:{'X-Pair-Token':tok,'X-File-Name':encodeURIComponent(fname)},body:blob});"
-                + "    let txt=await r.text();"
-                + "    let vr=document.getElementById('voiceResult');vr.style.display='block';vr.innerText=txt;"
-                + "    setMicState('done','✅ تم التنفيذ! اضغط للتحدث مجدداً');"
-                + "    setTimeout(()=>setMicState('','🎤 اضغط للتحدث وتنفيذ الأمر'),3000);"
-                + "  }catch(e){setMicState('','🎤 اضغط للتحدث وتنفيذ الأمر');msg('❌ تعذر الإرسال');}"
-                + "}"
                 + "async function sendFile(){let f=document.getElementById('fileIn').files[0];if(!f)return;msg('⏳ جارٍ الإرسال...');let r=await fetch('/api/upload_file',{method:'POST',headers:{'X-Pair-Token':tok,'X-File-Name':encodeURIComponent(f.name)},body:f});msg(await r.text());}"
                 + "async function saveKeys(){let b='gemini='+encodeURIComponent(gKey.value)+'&serper='+encodeURIComponent(sKey.value)+'&groq='+encodeURIComponent(qKey.value)+'&city='+encodeURIComponent(cityIn.value);let r=await fetch('/api/keys',{method:'POST',headers:{'X-Pair-Token':tok},body:b});let res=await r.text();document.getElementById('keyResult').innerText=res;gKey.value='';sKey.value='';qKey.value='';msg('✅ تم الحفظ على التلفاز!');}"
                 + "async function testKeys(){document.getElementById('keyResult').innerText='⏳ جارٍ فحص الاتصال بالمفاتيح...';let r=await fetch('/api/test_keys',{method:'POST',headers:{'X-Pair-Token':tok}});document.getElementById('keyResult').innerText=await r.text();}"
