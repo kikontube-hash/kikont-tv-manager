@@ -72,7 +72,6 @@ public class ChatViewHelper {
     private Button micBtn;
     private TextView statusBar;
 
-    // عارض الصور بالزوم
     private FrameLayout imageViewerOverlay;
     private ImageView fullImageView;
     private TextView imageCaption;
@@ -124,7 +123,6 @@ public class ChatViewHelper {
         chatPanel.setBackground(panelBg);
         chatPanel.setPadding(24, 20, 24, 20);
 
-        // الشريط العلوي
         LinearLayout topBar = new LinearLayout(ctx);
         topBar.setOrientation(LinearLayout.HORIZONTAL);
         topBar.setGravity(Gravity.CENTER_VERTICAL);
@@ -133,68 +131,59 @@ public class ChatViewHelper {
         title.setText("📺 Kikont TV Manager");
         title.setTextColor(Color.parseColor("#38BDF8"));
         title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
-        LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        topBar.addView(title, tp);
+        topBar.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        Button newChatBtn = makeTvButton("محادثة جديدة ◀", "#334155");
+        Button newChatBtn = TvUiHelper.createTvButton(ctx, "محادثة جديدة ◀", "#334155", "#FFFFFF");
         newChatBtn.setOnClickListener(v -> startNewChat());
         topBar.addView(newChatBtn);
 
-        Button closeBtn = makeTvButton("إغلاق ✖", "#7F1D1D");
+        Button closeBtn = TvUiHelper.createTvButton(ctx, "إغلاق ✖", "#7F1D1D", "#FFFFFF");
         closeBtn.setOnClickListener(v -> closeCallback.onCloseRequested());
         topBar.addView(closeBtn);
         chatPanel.addView(topBar);
 
         statusBar = new TextView(ctx);
-        statusBar.setText("▲▼ تنقل | OK قراءة/فتح صورة | ◀ محادثة جديدة | رجوع إغلاق");
+        statusBar.setText("▲▼ تنقل بالريموت | OK قراءة/تكبير | رجوع إغلاق");
         statusBar.setTextColor(Color.parseColor("#94A3B8"));
         statusBar.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         statusBar.setPadding(0, 6, 0, 10);
         chatPanel.addView(statusBar);
 
-        // منطقة الرسائل
         scrollView = new ScrollView(ctx);
-        LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+        TvUiHelper.prepareTvScrollView(scrollView);
         messagesList = new LinearLayout(ctx);
         messagesList.setOrientation(LinearLayout.VERTICAL);
         scrollView.addView(messagesList);
-        chatPanel.addView(scrollView, sp);
+        chatPanel.addView(scrollView, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        // شريط الإدخال والميكروفون
         LinearLayout inputBar = new LinearLayout(ctx);
         inputBar.setOrientation(LinearLayout.HORIZONTAL);
         inputBar.setGravity(Gravity.CENTER_VERTICAL);
         inputBar.setPadding(0, 12, 0, 0);
 
-        micBtn = makeTvButton("🎤 تحدث", "#22C55E");
-        micBtn.setTextColor(Color.parseColor("#0F172A"));
+        micBtn = TvUiHelper.createTvButton(ctx, "🎤 تحدث", "#22C55E", "#0F172A");
         micBtn.setOnClickListener(v -> toggleVoiceRecording());
         inputBar.addView(micBtn);
 
         inputEdit = new EditText(ctx);
-        inputEdit.setHint("اكتب سؤالك أو أمرك للتلفاز...");
-        inputEdit.setTextColor(Color.WHITE);
-        inputEdit.setHintTextColor(Color.parseColor("#64748B"));
-        inputEdit.setBackgroundColor(Color.parseColor("#1E293B"));
-        inputEdit.setPadding(16, 12, 16, 12);
+        inputEdit.setHint("اكتب سؤالك أو أمرك...");
+        TvUiHelper.styleTvEditText(inputEdit);
         LinearLayout.LayoutParams ep = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         ep.setMargins(10, 0, 10, 0);
         inputBar.addView(inputEdit, ep);
 
-        Button sendBtn = makeTvButton("إرسال", "#38BDF8");
-        sendBtn.setTextColor(Color.parseColor("#0F172A"));
+        Button sendBtn = TvUiHelper.createTvButton(ctx, "إرسال", "#38BDF8", "#0F172A");
         sendBtn.setOnClickListener(v -> sendCurrentInput());
         inputBar.addView(sendBtn);
 
         chatPanel.addView(inputBar);
         rootContainer.addView(chatPanel);
 
-        // بناء طبقة عارض الصور
         buildImageViewerOverlay();
         rootContainer.addView(imageViewerOverlay);
 
-        addBotMessage("أهلاً بك في Kikont TV Manager! كيف يمكنني مساعدتك اليوم؟", null, null);
+        addBotMessage("أهلاً بك في Kikont TV Manager! تنقل بالأسهم واضغط OK على أي زر.", null, null);
         micBtn.requestFocus();
         return rootContainer;
     }
@@ -214,26 +203,8 @@ public class ChatViewHelper {
         imageCaption.setBackgroundColor(Color.parseColor("#99000000"));
         imageCaption.setPadding(20, 12, 20, 12);
         imageCaption.setGravity(Gravity.CENTER);
-        FrameLayout.LayoutParams cp = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM);
-        imageViewerOverlay.addView(imageCaption, cp);
-    }
-
-    private Button makeTvButton(String text, String colorHex) {
-        Button b = new Button(ctx);
-        b.setText(text);
-        b.setTextColor(Color.WHITE);
-        b.setFocusable(true);
-        GradientDrawable gd = new GradientDrawable();
-        gd.setColor(Color.parseColor(colorHex));
-        gd.setCornerRadius(12f);
-        b.setBackground(gd);
-        b.setPadding(20, 10, 20, 10);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.setMargins(6, 0, 6, 0);
-        b.setLayoutParams(lp);
-        return b;
+        imageViewerOverlay.addView(imageCaption, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
     }
 
     public boolean handleRemoteKey(int keyCode) {
@@ -262,43 +233,7 @@ public class ChatViewHelper {
             closeCallback.onCloseRequested();
             return true;
         }
-        if (keyCode == KeyEvent.KEYCODE_DPAD_UP && !entries.isEmpty() && !inputEdit.isFocused()) {
-            focusedEntryIndex = Math.max(0, (focusedEntryIndex == -1 ? entries.size() - 1 : focusedEntryIndex - 1));
-            highlightFocusedEntry();
-            return true;
-        }
-        if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN && !entries.isEmpty() && !inputEdit.isFocused()) {
-            focusedEntryIndex = Math.min(entries.size() - 1, focusedEntryIndex + 1);
-            highlightFocusedEntry();
-            return true;
-        }
-        if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT && !inputEdit.isFocused()) {
-            startNewChat();
-            return true;
-        }
-        if ((keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER)
-                && focusedEntryIndex >= 0 && focusedEntryIndex < entries.size()
-                && !inputEdit.isFocused() && !micBtn.isFocused()) {
-            ChatEntry e = entries.get(focusedEntryIndex);
-            if ((e.images != null && !e.images.isEmpty()) || e.generatedImage != null) {
-                openImageViewerForEntry(e);
-            } else {
-                voice.speak(e.text);
-            }
-            return true;
-        }
         return false;
-    }
-
-    private void highlightFocusedEntry() {
-        for (int i = 0; i < messagesList.getChildCount(); i++) {
-            View child = messagesList.getChildAt(i);
-            boolean active = (i == focusedEntryIndex);
-            child.setAlpha(active ? 1.0f : 0.85f);
-            if (active) {
-                scrollView.smoothScrollTo(0, child.getTop());
-            }
-        }
     }
 
     private void startNewChat() {
@@ -317,7 +252,7 @@ public class ChatViewHelper {
         executor.execute(() -> {
             AssistantBrain.BrainResponse res = brain.processText(text, null, null);
             mainHandler.post(() -> {
-                statusBar.setText("▲▼ تنقل | OK قراءة/فتح صورة | ◀ محادثة جديدة | رجوع إغلاق");
+                statusBar.setText("▲▼ تنقل بالريموت | OK قراءة/تكبير | رجوع إغلاق");
                 addBotMessage(res.replyText, res.images, res.generatedImage);
                 if (vault.isTtsEnabled()) voice.speak(res.replyText);
             });
@@ -336,9 +271,9 @@ public class ChatViewHelper {
         if (!voice.isRecording()) {
             if (voice.startRecording()) {
                 micBtn.setText("⏹️ إيقاف");
-                statusBar.setText("🎙️ أتحدث الآن... اضغط إيقاف عند الانتهاء");
+                statusBar.setText("🎙️ أتحدث الآن...");
             } else {
-                statusBar.setText("⚠️ تأكد من إذن الميكروفون من الإعدادات");
+                statusBar.setText("⚠️ لا يوجد ميكروفون؛ استخدم ريموت الهاتف للتحدث");
             }
         } else {
             File file = voice.stopRecording();
@@ -350,7 +285,7 @@ public class ChatViewHelper {
                 //noinspection ResultOfMethodCallIgnored
                 file.delete();
                 mainHandler.post(() -> {
-                    statusBar.setText("▲▼ تنقل | OK قراءة/فتح صورة | ◀ محادثة جديدة | رجوع إغلاق");
+                    statusBar.setText("▲▼ تنقل بالريموت | OK قراءة/تكبير | رجوع إغلاق");
                     addBotMessage(res.replyText, res.images, res.generatedImage);
                     if (vault.isTtsEnabled()) voice.speak(res.replyText);
                 });
@@ -361,8 +296,7 @@ public class ChatViewHelper {
     private void addUserMessage(String text) {
         ChatEntry entry = new ChatEntry("أنت: " + text, true, null, null);
         entries.add(entry);
-        TextView tv = createBubble(entry.text, true);
-        messagesList.addView(tv);
+        messagesList.addView(createBubble(entry.text, true));
         focusedEntryIndex = entries.size() - 1;
         scrollView.post(() -> scrollView.fullScroll(View.FOCUS_DOWN));
     }
@@ -374,6 +308,13 @@ public class ChatViewHelper {
         LinearLayout box = new LinearLayout(ctx);
         box.setOrientation(LinearLayout.VERTICAL);
         TextView tv = createBubble(text, false);
+        tv.setOnClickListener(v -> {
+            if ((imgs != null && !imgs.isEmpty()) || genImg != null) {
+                openImageViewerForEntry(entry);
+            } else {
+                voice.speak(text);
+            }
+        });
         box.addView(tv);
 
         if (genImg != null && genImg.length > 0) {
@@ -382,20 +323,14 @@ public class ChatViewHelper {
                 ImageView iv = new ImageView(ctx);
                 iv.setImageBitmap(bmp);
                 iv.setAdjustViewBounds(true);
-                iv.setMaxHeight(300);
+                iv.setMaxHeight(280);
+                TvUiHelper.applyTvFocusStyle(iv, "#1E293B", "#334155", "#FACC15", 10f);
                 iv.setOnClickListener(v -> openImageViewerForEntry(entry));
                 box.addView(iv);
             }
         }
 
         if (imgs != null && !imgs.isEmpty()) {
-            TextView hint = new TextView(ctx);
-            hint.setText("🖼️ تم العثور على " + imgs.size() + " صور (اضغط OK أو انقر للتكبير):");
-            hint.setTextColor(Color.parseColor("#38BDF8"));
-            hint.setPadding(8, 6, 8, 6);
-            hint.setOnClickListener(v -> openImageViewerForEntry(entry));
-            box.addView(hint);
-
             LinearLayout strip = new LinearLayout(ctx);
             strip.setOrientation(LinearLayout.HORIZONTAL);
             int limit = Math.min(4, imgs.size());
@@ -406,6 +341,7 @@ public class ChatViewHelper {
                 lp.setMargins(6, 4, 6, 4);
                 thumb.setLayoutParams(lp);
                 thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                TvUiHelper.applyTvFocusStyle(thumb, "#1E293B", "#334155", "#FACC15", 8f);
                 thumb.setOnClickListener(v -> openImageViewerForEntry(entry));
                 strip.addView(thumb);
                 loadThumbnailAsync(item.imageUrl, thumb);
@@ -423,10 +359,7 @@ public class ChatViewHelper {
         tv.setText(text);
         tv.setTextColor(Color.WHITE);
         tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, vault.getFontSizeSp());
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(Color.parseColor(isUser ? "#1D4ED8" : "#1E293B"));
-        bg.setCornerRadius(14f);
-        tv.setBackground(bg);
+        TvUiHelper.applyTvFocusStyle(tv, isUser ? "#1D4ED8" : "#1E293B", isUser ? "#2563EB" : "#334155", "#FACC15", 14f);
         tv.setPadding(18, 12, 18, 12);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
