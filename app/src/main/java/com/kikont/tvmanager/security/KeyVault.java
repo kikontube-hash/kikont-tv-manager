@@ -13,6 +13,7 @@ import org.json.JSONObject;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyStore;
+import java.util.UUID;
 
 import javax.crypto.Cipher;
 import javax.crypto.KeyGenerator;
@@ -37,6 +38,7 @@ public class KeyVault {
     private static final String PREF_TTS_ENABLED = "pref_tts_enabled";
     private static final String PREF_MEMORY_LIST = "pref_memory_list";
     private static final String PREF_CITY = "pref_city";
+    private static final String PREF_PAIRING_TOKEN = "pref_pairing_token";
 
     private final SharedPreferences prefs;
 
@@ -109,7 +111,6 @@ public class KeyVault {
         }
     }
 
-    // مفاتيح API
     public void setGeminiKey(String key) { saveEncrypted(KEY_GEMINI, key); }
     public String getGeminiKey() { return readDecrypted(KEY_GEMINI); }
     public boolean hasGeminiKey() { return !getGeminiKey().isEmpty(); }
@@ -122,7 +123,20 @@ public class KeyVault {
     public String getGroqKey() { return readDecrypted(KEY_GROQ); }
     public boolean hasGroqKey() { return !getGroqKey().isEmpty(); }
 
-    // إعدادات الواجهة والتلفاز
+    public String getOrCreatePairingToken() {
+        String token = prefs.getString(PREF_PAIRING_TOKEN, "");
+        if (token.isEmpty()) {
+            token = UUID.randomUUID().toString().replace("-", "").substring(0, 16);
+            prefs.edit().putString(PREF_PAIRING_TOKEN, token).apply();
+        }
+        return token;
+    }
+
+    public void resetPairingToken() {
+        String token = UUID.randomUUID().toString().replace("-", "").substring(0, 16);
+        prefs.edit().putString(PREF_PAIRING_TOKEN, token).apply();
+    }
+
     public int getFontSizeSp() { return prefs.getInt(PREF_FONT_SIZE, 18); }
     public void setFontSizeSp(int sp) { prefs.edit().putInt(PREF_FONT_SIZE, Math.max(14, Math.min(28, sp))).apply(); }
 
@@ -144,15 +158,12 @@ public class KeyVault {
     public String getCity() { return prefs.getString(PREF_CITY, "Casablanca"); }
     public void setCity(String city) { prefs.edit().putString(PREF_CITY, city).apply(); }
 
-    // إدارة الذاكرة الدائمة للمساعد
     public void addMemory(String note) {
         if (note == null || note.trim().isEmpty()) return;
         try {
             JSONArray arr = new JSONArray(prefs.getString(PREF_MEMORY_LIST, "[]"));
             arr.put(note.trim());
-            while (arr.length() > 30) {
-                arr.remove(0);
-            }
+            while (arr.length() > 30) arr.remove(0);
             prefs.edit().putString(PREF_MEMORY_LIST, arr.toString()).apply();
         } catch (Exception ignored) {}
     }
@@ -175,7 +186,6 @@ public class KeyVault {
         prefs.edit().remove(PREF_MEMORY_LIST).apply();
     }
 
-    // تصدير الإعدادات (بدون المفاتيح الحساسة أو معها اختيارياً)
     public String exportSettingsJson() {
         try {
             JSONObject obj = new JSONObject();
