@@ -10,6 +10,8 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Toast;
 
+import androidx.activity.ComponentActivity;
+
 public class TvRemoteNavigator {
 
     private static volatile boolean appInForeground = false;
@@ -51,7 +53,11 @@ public class TvRemoteNavigator {
                 View current = act.getCurrentFocus();
 
                 if ("BACK".equals(key)) {
-                    act.getOnBackPressedDispatcher().onBackPressed();
+                    if (act instanceof ComponentActivity) {
+                        ((ComponentActivity) act).getOnBackPressedDispatcher().onBackPressed();
+                    } else {
+                        act.finish();
+                    }
                     return;
                 }
 
