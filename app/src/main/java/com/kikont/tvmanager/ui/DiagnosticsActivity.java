@@ -27,6 +27,7 @@ import com.kikont.tvmanager.security.QrCompanionServer;
 import com.kikont.tvmanager.tools.BoxDoctorTool;
 import com.kikont.tvmanager.tools.VoiceRecorderHelper;
 import com.kikont.tvmanager.tv.RemoteAccessibilityService;
+import com.kikont.tvmanager.tv.TvRemoteNavigator;
 import com.kikont.tvmanager.tv.TvUiHelper;
 
 import java.util.concurrent.ExecutorService;
@@ -43,12 +44,8 @@ public class DiagnosticsActivity extends AppCompatActivity {
     private final BroadcastReceiver dpadReceiver = new BroadcastReceiver() {
         @Override
         public void onReceive(Context context, Intent intent) {
-            String key = intent.getStringExtra(QrCompanionServer.EXTRA_DPAD_KEY);
-            int code = mapKey(key);
-            if (code != 0) {
-                getWindow().getDecorView().dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, code));
-                getWindow().getDecorView().dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, code));
-            }
+            TvRemoteNavigator.handleDpadOnActivity(DiagnosticsActivity.this,
+                    intent.getStringExtra(QrCompanionServer.EXTRA_DPAD_KEY));
         }
     };
 
@@ -141,19 +138,10 @@ public class DiagnosticsActivity extends AppCompatActivity {
         return super.onKeyDown(keyCode, event);
     }
 
-    private int mapKey(String k) {
-        if ("DPAD_UP".equals(k)) return KeyEvent.KEYCODE_DPAD_UP;
-        if ("DPAD_DOWN".equals(k)) return KeyEvent.KEYCODE_DPAD_DOWN;
-        if ("DPAD_LEFT".equals(k)) return KeyEvent.KEYCODE_DPAD_LEFT;
-        if ("DPAD_RIGHT".equals(k)) return KeyEvent.KEYCODE_DPAD_RIGHT;
-        if ("DPAD_CENTER".equals(k)) return KeyEvent.KEYCODE_DPAD_CENTER;
-        if ("BACK".equals(k)) return KeyEvent.KEYCODE_BACK;
-        return 0;
-    }
-
     @Override
     protected void onResume() {
         super.onResume();
+        TvRemoteNavigator.setAppInForeground(true);
         IntentFilter f = new IntentFilter(QrCompanionServer.ACTION_REMOTE_DPAD);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             registerReceiver(dpadReceiver, f, Context.RECEIVER_NOT_EXPORTED);
@@ -164,6 +152,7 @@ public class DiagnosticsActivity extends AppCompatActivity {
 
     @Override
     protected void onPause() {
+        TvRemoteNavigator.setAppInForeground(false);
         try { unregisterReceiver(dpadReceiver); } catch (Exception ignored) {}
         super.onPause();
     }
