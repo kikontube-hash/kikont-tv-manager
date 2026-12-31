@@ -28,6 +28,7 @@ import androidx.appcompat.app.AppCompatActivity;
 import com.kikont.tvmanager.security.KeyVault;
 import com.kikont.tvmanager.security.QrCompanionServer;
 import com.kikont.tvmanager.tv.RemoteAccessibilityService;
+import com.kikont.tvmanager.tv.TvRemoteNavigator;
 import com.kikont.tvmanager.tv.TvUiHelper;
 
 public class SettingsActivity extends AppCompatActivity {
@@ -35,17 +36,24 @@ public class SettingsActivity extends AppCompatActivity {
     private KeyVault vault;
     private QrCompanionServer qrServer;
     private boolean localKeyCapture = false;
-    private TextView remoteKeyStatus;
+    private TextView remoteKeyStatus, liveSyncBanner;
     private EditText geminiEdit, serperEdit, groqEdit, cityEdit;
 
-    private final BroadcastReceiver dpadReceiver = new BroadcastReceiver() {
+    private final BroadcastReceiver syncReceiver = new BroadcastReceiver() {
         @Override
         public void onReceive(Context context, Intent intent) {
-            String key = intent.getStringExtra(QrCompanionServer.EXTRA_DPAD_KEY);
-            int code = mapKey(key);
-            if (code != 0) {
-                getWindow().getDecorView().dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, code));
-                getWindow().getDecorView().dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, code));
+            String action = intent.getAction();
+            if (QrCompanionServer.ACTION_REMOTE_DPAD.equals(action)) {
+                TvRemoteNavigator.handleDpadOnActivity(SettingsActivity.this,
+                        intent.getStringExtra(QrCompanionServer.EXTRA_DPAD_KEY));
+            } else if (QrCompanionServer.ACTION_LIVE_TYPING.equals(action)) {
+                String txt = intent.getStringExtra(QrCompanionServer.EXTRA_TYPING_TEXT);
+                if (txt != null) liveSyncBanner.setText("✍️ من الهاتف: " + txt);
+            } else if (QrCompanionServer.ACTION_KEYS_UPDATED.equals(action)) {
+                String status = intent.getStringExtra(QrCompanionServer.EXTRA_STATUS_TEXT);
+                refreshKeyHints();
+                if (status != null) liveSyncBanner.setText(status);
+                Toast.makeText(SettingsActivity.this, "✅ تم حفظ المفاتيح من الهاتف بنجاح!", Toast.LENGTH_LONG).show();
             }
         }
     };
@@ -74,13 +82,23 @@ public class SettingsActivity extends AppCompatActivity {
         header.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22);
         root.addView(header);
 
+        liveSyncBanner = new TextView(this);
+        liveSyncBanner.setBackgroundColor(Color.parseColor("#14532D"));
+        liveSyncBanner.setTextColor(Color.WHITE);
+        liveSyncBanner.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        liveSyncBanner.setPadding(16, 12, 16, 12);
+        LinearLayout.LayoutParams sbp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        sbp.setMargins(0, 10, 0, 10);
+        root.addView(liveSyncBanner, sbp);
+
         LinearLayout qrBox = new LinearLayout(this);
         qrBox.setOrientation(LinearLayout.VERTICAL);
         qrBox.setBackgroundColor(Color.parseColor("#1E293B"));
         qrBox.setPadding(20, 20, 20, 20);
         LinearLayout.LayoutParams qbp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        qbp.setMargins(0, 14, 0, 14);
+        qbp.setMargins(0, 8, 0, 14);
 
         TextView qrTitle = new TextView(this);
         qrTitle.setText("📱 الاقتران الدائم بالهاتف (امسح QR للاقتران فوراً بدون إعادة كتابة PIN!)");
@@ -96,27 +114,27 @@ public class SettingsActivity extends AppCompatActivity {
         qrBox.addView(qrInfo);
 
         ImageView qrImg = new ImageView(this);
-        Bitmap qrBmp = qrServer.generateQrBitmap(320);
+        Bitmap qrBmp = qrServer.generateQrBitmap(300);
         if (qrBmp != null) qrImg.setImageBitmap(qrBmp);
-        LinearLayout.LayoutParams qip = new LinearLayout.LayoutParams(320, 320);
+        LinearLayout.LayoutParams qip = new LinearLayout.LayoutParams(300, 300);
         qip.gravity = Gravity.CENTER_HORIZONTAL;
         qrBox.addView(qrImg, qip);
 
         Button unlinkBtn = TvUiHelper.createTvButton(this, "🔓 إلغاء اقتران الهواتف السابقة وتجديد QR", "#7F1D1D", "#FFFFFF");
         unlinkBtn.setOnClickListener(v -> {
             vault.resetPairingToken();
-            Bitmap fresh = qrServer.generateQrBitmap(320);
+            Bitmap fresh = qrServer.generateQrBitmap(300);
             if (fresh != null) qrImg.setImageBitmap(fresh);
             Toast.makeText(this, "تم تجديد رمز الاقتران بنجاح ✓", Toast.LENGTH_SHORT).show();
         });
         qrBox.addView(unlinkBtn);
         root.addView(qrBox, qbp);
 
-        geminiEdit = addInput(root, "مفتاح Gemini (أساسي)" + (vault.hasGeminiKey() ? " — [محفوظ ✓]" : ""), true);
-        serperEdit = addInput(root, "مفتاح Serper لصور Google (اختياري)" + (vault.hasSerperKey() ? " — [محفوظ ✓]" : ""), true);
-        groqEdit = addInput(root, "مفتاح Groq للصور والصوت (اختياري)" + (vault.hasGroqKey() ? " — [محفوظ ✓]" : ""), true);
-        cityEdit = addInput(root, "المدينة للطقس (الحالية: " + vault.getCity() + ")", false);
-        cityEdit.setText(vault.getCity());
+        geminiEdit = addInput(root, "", true);
+        serperEdit = addInput(root, "", true);
+        groqEdit = addInput(root, "", true);
+        cityEdit = addInput(root, "", false);
+        refreshKeyHints();
 
         Button saveKeysBtn = TvUiHelper.createTvButton(this, "💾 حفظ المفاتيح والإعدادات مشفرة", "#22C55E", "#0F172A");
         saveKeysBtn.setOnClickListener(v -> {
@@ -135,6 +153,7 @@ public class SettingsActivity extends AppCompatActivity {
             if (!cityEdit.getText().toString().trim().isEmpty()) {
                 vault.setCity(cityEdit.getText().toString().trim());
             }
+            refreshKeyHints();
             Toast.makeText(this, "تم الحفظ في Android Keystore بنجاح ✓", Toast.LENGTH_SHORT).show();
         });
         root.addView(saveKeysBtn);
@@ -238,6 +257,16 @@ public class SettingsActivity extends AppCompatActivity {
         unlinkBtn.requestFocus();
     }
 
+    private void refreshKeyHints() {
+        geminiEdit.setHint("مفتاح Gemini (أساسي)" + (vault.hasGeminiKey() ? " — [محفوظ ✓]" : " — [غير محفوظ]"));
+        serperEdit.setHint("مفتاح Serper (اختياري)" + (vault.hasSerperKey() ? " — [محفوظ ✓]" : ""));
+        groqEdit.setHint("مفتاح Groq (اختياري)" + (vault.hasGroqKey() ? " — [محفوظ ✓]" : ""));
+        cityEdit.setText(vault.getCity());
+        liveSyncBanner.setText("🔐 الحالة الحالية: Gemini(" + (vault.hasGeminiKey() ? "محفوظ ✓" : "غير مضبوط")
+                + ") | Groq(" + (vault.hasGroqKey() ? "محفوظ ✓" : "اختياري")
+                + ") | Serper(" + (vault.hasSerperKey() ? "محفوظ ✓" : "اختياري") + ")");
+    }
+
     @Override
     public boolean onKeyDown(int keyCode, KeyEvent event) {
         if (localKeyCapture && keyCode != KeyEvent.KEYCODE_BACK) {
@@ -272,30 +301,25 @@ public class SettingsActivity extends AppCompatActivity {
         return cb;
     }
 
-    private int mapKey(String k) {
-        if ("DPAD_UP".equals(k)) return KeyEvent.KEYCODE_DPAD_UP;
-        if ("DPAD_DOWN".equals(k)) return KeyEvent.KEYCODE_DPAD_DOWN;
-        if ("DPAD_LEFT".equals(k)) return KeyEvent.KEYCODE_DPAD_LEFT;
-        if ("DPAD_RIGHT".equals(k)) return KeyEvent.KEYCODE_DPAD_RIGHT;
-        if ("DPAD_CENTER".equals(k)) return KeyEvent.KEYCODE_DPAD_CENTER;
-        if ("BACK".equals(k)) return KeyEvent.KEYCODE_BACK;
-        return 0;
-    }
-
     @Override
     protected void onResume() {
         super.onResume();
-        IntentFilter f = new IntentFilter(QrCompanionServer.ACTION_REMOTE_DPAD);
+        TvRemoteNavigator.setAppInForeground(true);
+        IntentFilter f = new IntentFilter();
+        f.addAction(QrCompanionServer.ACTION_REMOTE_DPAD);
+        f.addAction(QrCompanionServer.ACTION_LIVE_TYPING);
+        f.addAction(QrCompanionServer.ACTION_KEYS_UPDATED);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            registerReceiver(dpadReceiver, f, Context.RECEIVER_NOT_EXPORTED);
+            registerReceiver(syncReceiver, f, Context.RECEIVER_NOT_EXPORTED);
         } else {
-            registerReceiver(dpadReceiver, f);
+            registerReceiver(syncReceiver, f);
         }
     }
 
     @Override
     protected void onPause() {
-        try { unregisterReceiver(dpadReceiver); } catch (Exception ignored) {}
+        TvRemoteNavigator.setAppInForeground(false);
+        try { unregisterReceiver(syncReceiver); } catch (Exception ignored) {}
         super.onPause();
     }
 
