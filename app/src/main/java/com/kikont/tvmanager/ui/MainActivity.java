@@ -115,7 +115,7 @@ public class MainActivity extends AppCompatActivity {
 
     private final ActivityResultLauncher<String> micPermissionLauncher =
             registerForActivityResult(new ActivityResultContracts.RequestPermission(), granted -> {
-                Toast.makeText(this, granted ? "تم تفعيل الميكروفون ✓" : "استخدم ميكروفون الهاتف عبر QR", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, granted ? "تم تفعيل الميكروفون ✓" : "استخدم وضع ريموت الهاتف للميكروفون", Toast.LENGTH_SHORT).show();
             });
 
     private final ActivityResultLauncher<String[]> imagePickerLauncher =
@@ -176,6 +176,10 @@ public class MainActivity extends AppCompatActivity {
         LinearLayout quickBar = new LinearLayout(this);
         quickBar.setOrientation(LinearLayout.HORIZONTAL);
         quickBar.setPadding(0, 8, 0, 8);
+
+        Button phoneModeBtn = TvUiHelper.createTvButton(this, "📱 وضع ريموت الهاتف", "#0284C7", "#FFFFFF");
+        phoneModeBtn.setOnClickListener(v -> startActivity(new Intent(this, PhoneRemoteActivity.class)));
+        quickBar.addView(phoneModeBtn);
 
         Button boostBtn = TvUiHelper.createTvButton(this, "🧹 تسريع الرام", "#1E293B", "#FFFFFF");
         boostBtn.setOnClickListener(v -> appendBotBubble(TvBoxTools.boostBoxRam(this), null, null));
@@ -239,7 +243,7 @@ public class MainActivity extends AppCompatActivity {
         root.addView(inputBar);
 
         setContentView(root);
-        appendBotBubble("مرحباً بك في Kikont TV Manager! تم إضافة زر الميكروفون المضيء على الهاتف والتزامن المباشر.", null, null);
+        appendBotBubble("مرحباً بك في Kikont TV Manager! ثبّت نفس التطبيق على هاتفك واضغط «📱 وضع ريموت الهاتف» للميكروفون المضيء المباشر والتحكم الكامل!", null, null);
         toolsBtn.requestFocus();
     }
 
@@ -279,7 +283,7 @@ public class MainActivity extends AppCompatActivity {
                 micButton.setText("⏹️ إيقاف");
                 statusText.setText("🎙️ أستمع إليك...");
             } else {
-                Toast.makeText(this, "لا يوجد ميكروفون؛ تحدث عبر ريموت الهاتف!", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, "لا يوجد ميكروفون؛ استخدم وضع ريموت الهاتف!", Toast.LENGTH_SHORT).show();
             }
         } else {
             File audioFile = voice.stopRecording();
