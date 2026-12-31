@@ -3,11 +3,11 @@ plugins {
 }
 
 android {
-    namespace 'com.kikon.tvremote'
+    namespace 'com.kikont.tvremote'
     compileSdk 36
 
     defaultConfig {
-        applicationId "com.kikon.tvremote"
+        applicationId "com.kikont.tvremote"
         minSdk 24
         targetSdk 35
         versionCode 1
