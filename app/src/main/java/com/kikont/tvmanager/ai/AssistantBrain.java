@@ -5,7 +5,7 @@ import android.content.Context;
 import com.kikont.tvmanager.search.ImageSearchManager;
 import com.kikont.tvmanager.security.KeyVault;
 import com.kikont.tvmanager.tools.BoxDoctorTool;
-import com.kikont.tvmanager.tools.WeatherPrayerPdfTool;
+import com.kikont.tvmanager.tools.TvBoxTools;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -64,7 +64,7 @@ public class AssistantBrain {
             }
         }
         if (transcript.trim().isEmpty()) {
-            return new BrainResponse("لم أستطع سماع الصوت بوضوح. تأكد من الميكروفون ومفتاح Gemini أو Groq.",
+            return new BrainResponse("لم أستطع سماع الصوت بوضوح. جرب التحدث عبر ريموت الهاتف أو تأكد من الميكروفون.",
                     new ArrayList<>(), null, "");
         }
         BrainResponse reply = processText(transcript, null, null);
@@ -74,7 +74,7 @@ public class AssistantBrain {
 
     public BrainResponse processText(String userMessage, byte[] attachedImageBytes, String attachedMime) {
         if (!vault.hasGeminiKey() && !vault.hasGroqKey()) {
-            return new BrainResponse("يرجى إضافة مفتاح Gemini (أو Groq) أولاً من الإعدادات أو عبر رمز QR.",
+            return new BrainResponse("يرجى إضافة مفتاح Gemini (أو Groq) أولاً من الإعدادات أو عبر الهاتف.",
                     new ArrayList<>(), null, "");
         }
 
@@ -151,17 +151,23 @@ public class AssistantBrain {
                     case "box_health":
                         extraLog.append("\n").append(BoxDoctorTool.getDeviceHealthReport(ctx));
                         break;
+                    case "boost_ram":
+                        extraLog.append("\n").append(TvBoxTools.boostBoxRam(ctx));
+                        break;
+                    case "speed_test":
+                        extraLog.append("\n").append(TvBoxTools.testInternetSpeed());
+                        break;
+                    case "open_settings":
+                        extraLog.append("\n⚙️ ").append(
+                                TvBoxTools.openSystemSettingsShortcut(ctx, cmd.optString("type", "all")));
+                        break;
                     case "sleep_timer":
                         extraLog.append("\n⏱️ ").append(
                                 BoxDoctorTool.scheduleSleepTimer(ctx, cmd.optInt("minutes", 30)));
                         break;
                     case "weather":
                         extraLog.append("\n").append(
-                                WeatherPrayerPdfTool.getWeather(cmd.optString("city", vault.getCity())));
-                        break;
-                    case "prayer":
-                        extraLog.append("\n").append(
-                                WeatherPrayerPdfTool.getPrayerTimes(ctx, cmd.optString("city", vault.getCity())));
+                                TvBoxTools.getWeather(cmd.optString("city", vault.getCity())));
                         break;
                     case "remember":
                         vault.addMemory(cmd.optString("note", ""));
@@ -192,23 +198,25 @@ public class AssistantBrain {
     private String buildSystemPrompt() {
         String memories = vault.getMemoriesSummary();
         String apps = BoxDoctorTool.getInstalledAppsSummary(ctx);
-        return "أنت «Kikont TV Manager»، مساعد صوتي ذكي متخصص في إدارة أجهزة Android وAndroid TV والصناديق الصينية. "
-                + "تتحدث بالعربية ولهجاتها (بما فيها الدارجة المغربية وغيرها) بطلاقة وود وبإجابات واضحة ومناسبة لشاشة التلفاز.\n"
-                + "المدينة الحالية للمستخدم: " + vault.getCity() + "\n"
+        return "أنت «Kikont TV Manager»، مساعد ومدير ذكي لأجهزة Android TV والصناديق الصينية. "
+                + "تتحدث بالعربية ولهجاتها (بما فيها الدارجة المغربية وغيرها) بوضوح وبأسلوب مناسب لشاشة التلفاز.\n"
+                + "المدينة الحالية: " + vault.getCity() + "\n"
                 + (memories.isEmpty() ? "" : "ذاكرة المستخدم:\n" + memories + "\n")
-                + (apps.isEmpty() ? "" : "التطبيقات المثبتة على الجهاز: " + apps + "\n")
-                + "\nإذا طلب المستخدم تنفيذ إجراء على الجهاز، أضف في نهاية ردك وسماً أو أكثر بهذا الشكل الدقيق:\n"
+                + (apps.isEmpty() ? "" : "التطبيقات المثبتة: " + apps + "\n")
+                + "\nإذا طلب المستخدم إجراءً على التلفاز، أضف في نهاية ردك وسماً أو أكثر من:\n"
                 + "[CMD]{\"action\":\"volume\",\"mode\":\"up|down|mute|set\",\"value\":50}[/CMD]\n"
                 + "[CMD]{\"action\":\"open_app\",\"name\":\"اسم التطبيق\"}[/CMD]\n"
                 + "[CMD]{\"action\":\"youtube\",\"query\":\"موضوع البحث\"}[/CMD]\n"
                 + "[CMD]{\"action\":\"box_health\"}[/CMD]\n"
+                + "[CMD]{\"action\":\"boost_ram\"}[/CMD]\n"
+                + "[CMD]{\"action\":\"speed_test\"}[/CMD]\n"
+                + "[CMD]{\"action\":\"open_settings\",\"type\":\"wifi|display|storage|apps|all\"}[/CMD]\n"
                 + "[CMD]{\"action\":\"sleep_timer\",\"minutes\":30}[/CMD]\n"
                 + "[CMD]{\"action\":\"weather\",\"city\":\"المدينة\"}[/CMD]\n"
-                + "[CMD]{\"action\":\"prayer\",\"city\":\"المدينة\"}[/CMD]\n"
                 + "[CMD]{\"action\":\"remember\",\"note\":\"المعلومة\"}[/CMD]\n"
-                + "[CMD]{\"action\":\"search_images\",\"query\":\"اسم المكان أو الشيء بالعربية كاملاً مع البلدية\"}[/CMD]\n"
+                + "[CMD]{\"action\":\"search_images\",\"query\":\"اسم المكان بالعربية كاملاً مع البلدية\"}[/CMD]\n"
                 + "[CMD]{\"action\":\"generate_image\",\"prompt\":\"وصف الصورة بالإنجليزية\"}[/CMD]\n"
-                + "لا تضع وسوم [CMD] إلا عند الحاجة الفعلية لتنفيذ أمر.";
+                + "لا تضع وسوم [CMD] إلا عند الحاجة لتنفيذ أمر.";
     }
 
     private byte[] readFileBytes(File file) {
