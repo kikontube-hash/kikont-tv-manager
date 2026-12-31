@@ -11,9 +11,12 @@ import com.google.zxing.BarcodeFormat;
 import com.google.zxing.common.BitMatrix;
 import com.google.zxing.qrcode.QRCodeWriter;
 import com.kikont.tvmanager.ai.AssistantBrain;
+import com.kikont.tvmanager.ai.GeminiClient;
+import com.kikont.tvmanager.ai.GroqClient;
 import com.kikont.tvmanager.tools.BoxDoctorTool;
 import com.kikont.tvmanager.tools.TvBoxTools;
 import com.kikont.tvmanager.tv.RemoteAccessibilityService;
+import com.kikont.tvmanager.tv.TvRemoteNavigator;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -35,11 +38,17 @@ public class QrCompanionServer {
 
     public static final String ACTION_REMOTE_COMMAND = "com.kikont.tvmanager.REMOTE_COMMAND";
     public static final String EXTRA_COMMAND_TEXT = "command_text";
+    public static final String ACTION_PHONE_VOICE_DONE = "com.kikont.tvmanager.PHONE_VOICE_DONE";
     public static final String ACTION_REMOTE_DPAD = "com.kikont.tvmanager.REMOTE_DPAD";
     public static final String EXTRA_DPAD_KEY = "dpad_key";
     public static final String ACTION_FILE_RECEIVED = "com.kikont.tvmanager.FILE_RECEIVED";
     public static final String EXTRA_FILE_PATH = "file_path";
     public static final String EXTRA_FILE_NAME = "file_name";
+    public static final String ACTION_LIVE_TYPING = "com.kikont.tvmanager.LIVE_TYPING";
+    public static final String EXTRA_TYPING_TEXT = "typing_text";
+    public static final String EXTRA_TYPING_TARGET = "typing_target";
+    public static final String ACTION_KEYS_UPDATED = "com.kikont.tvmanager.KEYS_UPDATED";
+    public static final String EXTRA_STATUS_TEXT = "status_text";
     public static final int PORT = 8765;
 
     private static QrCompanionServer instance;
@@ -149,7 +158,7 @@ public class QrCompanionServer {
             long contentLength = 0;
             String cookieHeader = "";
             String xPairToken = "";
-            String xFileName = "file.bin";
+            String xFileName = "voice.m4a";
             for (String line : lines) {
                 String low = line.toLowerCase(Locale.ROOT);
                 if (low.startsWith("content-length:")) {
@@ -170,10 +179,7 @@ public class QrCompanionServer {
             boolean isPaired = pairedByQuery || pairedByCookie || pairedByHeader;
 
             if ("POST".equals(method) && "/api/upload_file".equals(path)) {
-                if (!isPaired) {
-                    sendText(out, 403, "text/plain; charset=UTF-8", "غير مقترن", null);
-                    return;
-                }
+                if (!isPaired) { sendText(out, 403, "text/plain; charset=UTF-8", "غير مقترن", null); return; }
                 String safeName = sanitizeFilename(xFileName);
                 File dest = new File(TvBoxTools.getReceivedFilesDir(ctx), safeName);
                 streamBodyToFile(in, contentLength, dest);
@@ -189,20 +195,22 @@ public class QrCompanionServer {
             }
 
             if ("POST".equals(method) && "/api/upload_audio".equals(path)) {
-                if (!isPaired) {
-                    sendText(out, 403, "text/plain; charset=UTF-8", "غير مقترن", null);
-                    return;
-                }
-                File audioFile = new File(ctx.getCacheDir(), "phone_voice_" + System.currentTimeMillis() + ".m4a");
+                if (!isPaired) { sendText(out, 403, "text/plain; charset=UTF-8", "غير مقترن", null); return; }
+                String ext = detectAudioExt(xFileName);
+                String mime = detectAudioMime(ext);
+                File audioFile = new File(ctx.getCacheDir(), "phone_voice_" + System.currentTimeMillis() + ext);
                 streamBodyToFile(in, contentLength, audioFile);
+
                 AssistantBrain brain = new AssistantBrain(ctx);
-                AssistantBrain.BrainResponse br = brain.processVoiceFile(audioFile, "audio/mp4");
+                AssistantBrain.BrainResponse br = brain.processVoiceFile(audioFile, mime);
                 //noinspection ResultOfMethodCallIgnored
                 audioFile.delete();
 
-                Intent ci = new Intent(ACTION_REMOTE_COMMAND);
-                ci.setPackage(ctx.getPackageName());
-                ci.putExtra(EXTRA_COMMAND_TEXT, br.replyText);
+                Intent vi = new Intent(ACTION_PHONE_VOICE_DONE);
+                vi.setPackage(ctx.getPackageName());
+                vi.putExtra(EXTRA_COMMAND_TEXT, br.replyText);
+                ctx.sendBroadcast(vi);
+
                 sendText(out, 200, "text/plain; charset=UTF-8", br.replyText, null);
                 return;
             }
@@ -230,11 +238,26 @@ public class QrCompanionServer {
                 return;
             }
 
+            if ("GET".equals(method) && "/api/status".equals(path)) {
+                if (!isPaired) { sendText(out, 403, "text/plain; charset=UTF-8", "غير مقترن", null); return; }
+                sendText(out, 200, "text/plain; charset=UTF-8", buildKeysSummary(), null);
+                return;
+            }
+
+            if ("POST".equals(method) && "/api/typing".equals(path)) {
+                if (!isPaired) { sendText(out, 403, "text/plain; charset=UTF-8", "غير مقترن", null); return; }
+                Map<String, String> params = parseForm(bodyStr);
+                Intent ti = new Intent(ACTION_LIVE_TYPING);
+                ti.setPackage(ctx.getPackageName());
+                ti.putExtra(EXTRA_TYPING_TEXT, params.get("text"));
+                ti.putExtra(EXTRA_TYPING_TARGET, params.get("target"));
+                ctx.sendBroadcast(ti);
+                sendText(out, 200, "text/plain; charset=UTF-8", "OK", null);
+                return;
+            }
+
             if ("POST".equals(method) && "/api/remote".equals(path)) {
-                if (!isPaired) {
-                    sendText(out, 403, "text/plain; charset=UTF-8", "غير مقترن", null);
-                    return;
-                }
+                if (!isPaired) { sendText(out, 403, "text/plain; charset=UTF-8", "غير مقترن", null); return; }
                 Map<String, String> params = parseForm(bodyStr);
                 handleRemoteKey(params.get("key"));
                 sendText(out, 200, "text/plain; charset=UTF-8", "OK", null);
@@ -242,10 +265,7 @@ public class QrCompanionServer {
             }
 
             if ("POST".equals(method) && "/api/command".equals(path)) {
-                if (!isPaired) {
-                    sendText(out, 403, "text/plain; charset=UTF-8", "غير مقترن", null);
-                    return;
-                }
+                if (!isPaired) { sendText(out, 403, "text/plain; charset=UTF-8", "غير مقترن", null); return; }
                 Map<String, String> params = parseForm(bodyStr);
                 String cmd = params.get("cmd");
                 if (cmd != null && !cmd.trim().isEmpty()) {
@@ -254,15 +274,12 @@ public class QrCompanionServer {
                     intent.putExtra(EXTRA_COMMAND_TEXT, cmd.trim());
                     ctx.sendBroadcast(intent);
                 }
-                sendText(out, 200, "text/plain; charset=UTF-8", "✅ تم الإرسال للتلفاز", null);
+                sendText(out, 200, "text/plain; charset=UTF-8", "✅ تم إرسال الأمر للتلفاز", null);
                 return;
             }
 
             if ("POST".equals(method) && "/api/keys".equals(path)) {
-                if (!isPaired) {
-                    sendText(out, 403, "text/plain; charset=UTF-8", "غير مقترن", null);
-                    return;
-                }
+                if (!isPaired) { sendText(out, 403, "text/plain; charset=UTF-8", "غير مقترن", null); return; }
                 Map<String, String> params = parseForm(bodyStr);
                 String g = params.get("gemini");
                 String ser = params.get("serper");
@@ -272,7 +289,32 @@ public class QrCompanionServer {
                 if (ser != null && !ser.trim().isEmpty()) vault.setSerperKey(ser.trim());
                 if (groq != null && !groq.trim().isEmpty()) vault.setGroqKey(groq.trim());
                 if (city != null && !city.trim().isEmpty()) vault.setCity(city.trim());
-                sendText(out, 200, "text/plain; charset=UTF-8", "✅ تم حفظ المفاتيح مشفرة على التلفاز!", null);
+
+                String summary = buildKeysSummary();
+                Intent ki = new Intent(ACTION_KEYS_UPDATED);
+                ki.setPackage(ctx.getPackageName());
+                ki.putExtra(EXTRA_STATUS_TEXT, summary);
+                ctx.sendBroadcast(ki);
+
+                sendText(out, 200, "text/plain; charset=UTF-8", summary, null);
+                return;
+            }
+
+            if ("POST".equals(method) && "/api/test_keys".equals(path)) {
+                if (!isPaired) { sendText(out, 403, "text/plain; charset=UTF-8", "غير مقترن", null); return; }
+                GeminiClient gem = new GeminiClient();
+                GroqClient grq = new GroqClient();
+                String res = "🔍 نتيجة فحص المفاتيح:\n"
+                        + "• Gemini: " + gem.testKey(vault.getGeminiKey()) + "\n"
+                        + "• Groq: " + grq.testKey(vault.getGroqKey()) + "\n"
+                        + "• Serper: " + (vault.hasSerperKey() ? "محفوظ ✓" : "غير مضاف (اختياري)");
+
+                Intent ki = new Intent(ACTION_KEYS_UPDATED);
+                ki.setPackage(ctx.getPackageName());
+                ki.putExtra(EXTRA_STATUS_TEXT, res);
+                ctx.sendBroadcast(ki);
+
+                sendText(out, 200, "text/plain; charset=UTF-8", res, null);
                 return;
             }
 
@@ -284,35 +326,58 @@ public class QrCompanionServer {
         } catch (Exception ignored) {}
     }
 
+    private String detectAudioExt(String name) {
+        String low = name == null ? "" : name.toLowerCase(Locale.ROOT);
+        if (low.endsWith(".webm")) return ".webm";
+        if (low.endsWith(".ogg")) return ".ogg";
+        if (low.endsWith(".wav")) return ".wav";
+        if (low.endsWith(".3gp")) return ".3gp";
+        if (low.endsWith(".mp3")) return ".mp3";
+        return ".m4a";
+    }
+
+    private String detectAudioMime(String ext) {
+        if (".webm".equals(ext)) return "audio/webm";
+        if (".ogg".equals(ext)) return "audio/ogg";
+        if (".wav".equals(ext)) return "audio/wav";
+        if (".3gp".equals(ext)) return "audio/3gpp";
+        if (".mp3".equals(ext)) return "audio/mpeg";
+        return "audio/mp4";
+    }
+
+    private String buildKeysSummary() {
+        return "✅ حالة الحفظ على التلفاز (مشفّرة في Keystore):\n"
+                + "• Gemini: " + (vault.hasGeminiKey() ? "محفوظ ✓" : "غير محفوظ ✗") + "\n"
+                + "• Groq: " + (vault.hasGroqKey() ? "محفوظ ✓" : "غير مضاف (اختياري)") + "\n"
+                + "• Serper: " + (vault.hasSerperKey() ? "محفوظ ✓" : "غير مضاف (اختياري)") + "\n"
+                + "• المدينة: " + vault.getCity();
+    }
+
     private void handleRemoteKey(String key) {
         if (key == null) return;
-        switch (key) {
-            case "VOL_UP":
-                BoxDoctorTool.adjustVolume(ctx, "up", 0);
-                return;
-            case "VOL_DOWN":
-                BoxDoctorTool.adjustVolume(ctx, "down", 0);
-                return;
-            case "MUTE":
-                BoxDoctorTool.adjustVolume(ctx, "mute", 0);
-                return;
-            case "PLAY_PAUSE":
-                try {
-                    AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
-                    am.dispatchMediaKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE));
-                    am.dispatchMediaKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE));
-                } catch (Exception ignored) {}
-                return;
-            case "HOME":
-            case "RECENTS":
-                RemoteAccessibilityService.performRemoteAction(key);
-                return;
-            default:
-                Intent di = new Intent(ACTION_REMOTE_DPAD);
-                di.setPackage(ctx.getPackageName());
-                di.putExtra(EXTRA_DPAD_KEY, key);
-                ctx.sendBroadcast(di);
-                RemoteAccessibilityService.performRemoteAction(key);
+        if ("VOL_UP".equals(key) || "VOL_DOWN".equals(key) || "MUTE".equals(key)) {
+            TvRemoteNavigator.adjustTvVolume(ctx, key);
+            return;
+        }
+        if ("PLAY_PAUSE".equals(key)) {
+            try {
+                AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
+                am.dispatchMediaKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE));
+                am.dispatchMediaKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE));
+            } catch (Exception ignored) {}
+            return;
+        }
+        if ("HOME".equals(key) || "RECENTS".equals(key)) {
+            RemoteAccessibilityService.performRemoteAction(key);
+            return;
+        }
+        if (TvRemoteNavigator.isAppInForeground()) {
+            Intent di = new Intent(ACTION_REMOTE_DPAD);
+            di.setPackage(ctx.getPackageName());
+            di.putExtra(EXTRA_DPAD_KEY, key);
+            ctx.sendBroadcast(di);
+        } else {
+            RemoteAccessibilityService.performRemoteAction(key);
         }
     }
 
@@ -340,7 +405,7 @@ public class QrCompanionServer {
     private void sendText(OutputStream out, int code, String contentType, String body, String cookie) throws Exception {
         byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
         StringBuilder h = new StringBuilder();
-        h.append("HTTP/1.1 ").append(code).append(" OK\r\n");
+        h.append("HTTP/1.1 ").append(code).append(code == 200 ? " OK\r\n" : " Forbidden\r\n");
         h.append("Content-Type: ").append(contentType).append("\r\n");
         h.append("Content-Length: ").append(bytes.length).append("\r\n");
         if (cookie != null) h.append("Set-Cookie: ").append(cookie).append("\r\n");
@@ -378,7 +443,14 @@ public class QrCompanionServer {
                 + ".dpad button{margin:0;padding:16px;font-size:18px;background:#334155;color:#FFF;}"
                 + ".ok{background:#22C55E!important;color:#0F172A!important;}"
                 + ".row{display:flex;gap:8px;}.row button{flex:1;}"
-                + "#status{background:#14532D;padding:10px;border-radius:10px;margin-bottom:10px;display:none;text-align:center;}</style></head><body>"
+                + ".box{background:#0F172A;border:1px solid #22C55E;padding:10px;border-radius:10px;margin-top:8px;white-space:pre-line;font-size:14px;}"
+                + "#status{background:#14532D;padding:10px;border-radius:10px;margin-bottom:10px;display:none;text-align:center;}"
+                + ".micBtn{width:100%;padding:20px 16px;font-size:18px;border-radius:18px;background:linear-gradient(135deg,#0284C7,#38BDF8);color:#0F172A;font-weight:bold;border:2px solid #7DD3FC;box-shadow:0 0 18px rgba(56,189,248,0.45);transition:all 0.25s ease;}"
+                + ".micBtn.rec{background:linear-gradient(135deg,#DC2626,#EF4444);color:#FFF;border-color:#FCA5A5;animation:micPulse 1s infinite;}"
+                + ".micBtn.busy{background:linear-gradient(135deg,#D97706,#FACC15);color:#0F172A;border-color:#FEF08A;box-shadow:0 0 24px rgba(250,204,21,0.7);}"
+                + ".micBtn.done{background:linear-gradient(135deg,#16A34A,#22C55E);color:#0F172A;border-color:#86EFAC;box-shadow:0 0 28px rgba(34,197,94,0.85);}"
+                + "@keyframes micPulse{0%{box-shadow:0 0 10px rgba(239,68,68,0.6);transform:scale(1);}50%{box-shadow:0 0 36px rgba(239,68,68,1);transform:scale(1.03);}100%{box-shadow:0 0 10px rgba(239,68,68,0.6);transform:scale(1);}}"
+                + "</style></head><body>"
                 + "<h2>📺 ريموت Kikont TV Manager</h2>"
                 + "<div id='status'></div>"
                 + "<div id='pairBox' class='card' style='display:none'>"
@@ -387,6 +459,12 @@ public class QrCompanionServer {
                 + "<input id='pinIn' type='number' placeholder='4 أرقام'>"
                 + "<button onclick='doPair()'>🔗 اقتران دائم</button></div>"
                 + "<div id='appBox' style='display:none'>"
+                + "<div class='card'><h3>🎙️ المساعد الصوتي المباشر للتلفاز</h3>"
+                + "<button id='bigMicBtn' class='micBtn' onclick='togglePhoneMic()'>🎤 اضغط للتحدث وتنفيذ الأمر</button>"
+                + "<input id='audioIn' type='file' accept='audio/*' capture='microphone' style='display:none' onchange='uploadPickedAudio(this.files[0])'>"
+                + "<div id='voiceResult' class='box' style='display:none'></div>"
+                + "<input id='cmdIn' type='text' style='margin-top:10px' oninput=\"syncType('cmd',this.value)\" placeholder='أو اكتب هنا ليظهر فوراً على شاشة التلفاز...'>"
+                + "<button class='ok' onclick='sendCmd()'>🚀 إرسال النص للتلفاز</button></div>"
                 + "<div class='card'><h3>🎮 الريموت الكامل</h3>"
                 + "<div class='dpad'>"
                 + "<div></div><button onclick=\"rk('DPAD_UP')\">▲</button><div></div>"
@@ -396,35 +474,64 @@ public class QrCompanionServer {
                 + "<div class='row'><button onclick=\"rk('BACK')\">↩️ رجوع</button><button onclick=\"rk('HOME')\">🏠 الرئيسية</button><button onclick=\"rk('PLAY_PAUSE')\">⏯️</button></div>"
                 + "<div class='row'><button onclick=\"rk('VOL_DOWN')\">🔉 -</button><button onclick=\"rk('MUTE')\">🔇</button><button onclick=\"rk('VOL_UP')\">🔊 +</button></div>"
                 + "</div>"
-                + "<div class='card'><h3>🎤 أمر صوتي أو نصي للتلفاز</h3>"
-                + "<input id='cmdIn' type='text' placeholder='اضغط هنا ثم ميكروفون الكيبورد وتحدث...'>"
-                + "<button class='ok' onclick='sendCmd()'>🚀 إرسال للتلفاز</button>"
-                + "<label style='display:block;margin-top:8px;font-size:13px;color:#94A3B8'>أو سجّل مقطعاً صوتياً وأرسله:</label>"
-                + "<input id='audioIn' type='file' accept='audio/*' capture='microphone'>"
-                + "<button onclick='sendAudio()'>🎙️ إرسال التسجيل الصوتي</button></div>"
+                + "<div class='card'><h3>🔑 المفاتيح (حفظ + فحص مباشر)</h3>"
+                + "<input id='gKey' type='password' oninput=\"syncType('key','جارٍ كتابة/لصق مفتاح Gemini على الهاتف...')\" placeholder='الصق مفتاح Gemini هنا'>"
+                + "<input id='sKey' type='password' oninput=\"syncType('key','جارٍ كتابة/لصق مفتاح Serper على الهاتف...')\" placeholder='الصق مفتاح Serper (اختياري)'>"
+                + "<input id='qKey' type='password' oninput=\"syncType('key','جارٍ كتابة/لصق مفتاح Groq على الهاتف...')\" placeholder='الصق مفتاح Groq (اختياري)'>"
+                + "<input id='cityIn' type='text' placeholder='المدينة (مثلاً: Casablanca)'>"
+                + "<div class='row'><button class='ok' onclick='saveKeys()'>💾 حفظ المفاتيح</button><button onclick='testKeys()'>🔍 فحص الصلاحية</button></div>"
+                + "<div id='keyResult' class='box'>⏳ جارٍ تحميل حالة المفاتيح من التلفاز...</div></div>"
                 + "<div class='card'><h3>📁 إرسال ملف أو APK للتلفاز</h3>"
                 + "<input id='fileIn' type='file'>"
                 + "<button onclick='sendFile()'>📤 إرسال الملف للتلفاز</button></div>"
-                + "<div class='card'><h3>🔑 إعداد المفاتيح (محفوظة بأمان)</h3>"
-                + "<input id='gKey' type='password' placeholder='مفتاح Gemini'>"
-                + "<input id='sKey' type='password' placeholder='مفتاح Serper (اختياري)'>"
-                + "<input id='qKey' type='password' placeholder='مفتاح Groq (اختياري)'>"
-                + "<input id='cityIn' type='text' placeholder='المدينة (Casablanca)'>"
-                + "<button onclick='saveKeys()'>💾 حفظ المفاتيح</button></div>"
                 + "</div>"
                 + "<script>"
                 + "let tok='" + activeToken + "';"
                 + "if(tok){localStorage.setItem('kikont_pair',tok);}"
                 + "else{tok=localStorage.getItem('kikont_pair')||'';}"
-                + "function ui(){document.getElementById('pairBox').style.display=tok?'none':'block';document.getElementById('appBox').style.display=tok?'block':'none';}"
+                + "function ui(){document.getElementById('pairBox').style.display=tok?'none':'block';document.getElementById('appBox').style.display=tok?'block':'none';if(tok)loadStatus();}"
                 + "ui();"
-                + "function msg(t){let s=document.getElementById('status');s.innerText=t;s.style.display='block';setTimeout(()=>s.style.display='none',3500);}"
+                + "function msg(t){let s=document.getElementById('status');s.innerText=t;s.style.display='block';setTimeout(()=>s.style.display='none',4000);}"
+                + "async function loadStatus(){let r=await fetch('/api/status',{headers:{'X-Pair-Token':tok}});if(r.ok){document.getElementById('keyResult').innerText=await r.text();}}"
+                + "let tTimer=null;function syncType(tgt,val){clearTimeout(tTimer);tTimer=setTimeout(()=>fetch('/api/typing',{method:'POST',headers:{'X-Pair-Token':tok},body:'target='+tgt+'&text='+encodeURIComponent(val)}),120);}"
                 + "async function doPair(){let p=document.getElementById('pinIn').value;let r=await fetch('/api/pair',{method:'POST',body:'pin='+encodeURIComponent(p)});if(r.ok){tok=await r.text();localStorage.setItem('kikont_pair',tok);ui();msg('✅ تم الاقتران الدائم!');}else{msg('❌ رمز غير صحيح');}}"
                 + "async function rk(k){let r=await fetch('/api/remote',{method:'POST',headers:{'X-Pair-Token':tok},body:'key='+k});if(r.status===403){tok='';localStorage.removeItem('kikont_pair');ui();}}"
                 + "async function sendCmd(){let c=document.getElementById('cmdIn').value;if(!c)return;let r=await fetch('/api/command',{method:'POST',headers:{'X-Pair-Token':tok},body:'cmd='+encodeURIComponent(c)});document.getElementById('cmdIn').value='';msg(await r.text());}"
+                + "let mediaRec=null,chunks=[],isRec=false;"
+                + "function setMicState(cls,label){let b=document.getElementById('bigMicBtn');b.className='micBtn'+(cls?' '+cls:'');b.innerText=label;}"
+                + "async function togglePhoneMic(){"
+                + "  if(isRec && mediaRec){isRec=false;mediaRec.stop();return;}"
+                + "  if(navigator.mediaDevices && navigator.mediaDevices.getUserMedia){"
+                + "    try{"
+                + "      let stream=await navigator.mediaDevices.getUserMedia({audio:true});"
+                + "      chunks=[];let mime=MediaRecorder.isTypeSupported('audio/webm')?'audio/webm':'audio/mp4';"
+                + "      mediaRec=new MediaRecorder(stream,{mimeType:mime});"
+                + "      mediaRec.ondataavailable=e=>{if(e.data.size>0)chunks.push(e.data);};"
+                + "      mediaRec.onstop=async()=>{"
+                + "        stream.getTracks().forEach(t=>t.stop());"
+                + "        let ext=mime.includes('webm')?'.webm':'.m4a';"
+                + "        let blob=new Blob(chunks,{type:mime});"
+                + "        await sendAudioBlob(blob,'voice'+ext);"
+                + "      };"
+                + "      mediaRec.start();isRec=true;"
+                + "      setMicState('rec','⏹️ جارٍ التسجيل... اضغط للإيقاف والتنفيذ');"
+                + "    }catch(e){document.getElementById('audioIn').click();}"
+                + "  }else{setMicState('rec','🎙️ سجّل صوتك من نافذة الهاتف...');document.getElementById('audioIn').click();}"
+                + "}"
+                + "function uploadPickedAudio(f){if(!f){setMicState('','🎤 اضغط للتحدث وتنفيذ الأمر');return;}sendAudioBlob(f,f.name||'voice.m4a');}"
+                + "async function sendAudioBlob(blob,fname){"
+                + "  setMicState('busy','⏳ جارٍ الإرسال والتنفيذ على التلفاز...');"
+                + "  try{"
+                + "    let r=await fetch('/api/upload_audio',{method:'POST',headers:{'X-Pair-Token':tok,'X-File-Name':encodeURIComponent(fname)},body:blob});"
+                + "    let txt=await r.text();"
+                + "    let vr=document.getElementById('voiceResult');vr.style.display='block';vr.innerText=txt;"
+                + "    setMicState('done','✅ تم التنفيذ! اضغط للتحدث مجدداً');"
+                + "    setTimeout(()=>setMicState('','🎤 اضغط للتحدث وتنفيذ الأمر'),3000);"
+                + "  }catch(e){setMicState('','🎤 اضغط للتحدث وتنفيذ الأمر');msg('❌ تعذر الإرسال');}"
+                + "}"
                 + "async function sendFile(){let f=document.getElementById('fileIn').files[0];if(!f)return;msg('⏳ جارٍ الإرسال...');let r=await fetch('/api/upload_file',{method:'POST',headers:{'X-Pair-Token':tok,'X-File-Name':encodeURIComponent(f.name)},body:f});msg(await r.text());}"
-                + "async function sendAudio(){let f=document.getElementById('audioIn').files[0];if(!f)return;msg('⏳ جارٍ فهم الصوت...');let r=await fetch('/api/upload_audio',{method:'POST',headers:{'X-Pair-Token':tok},body:f});msg(await r.text());}"
-                + "async function saveKeys(){let b='gemini='+encodeURIComponent(gKey.value)+'&serper='+encodeURIComponent(sKey.value)+'&groq='+encodeURIComponent(qKey.value)+'&city='+encodeURIComponent(cityIn.value);let r=await fetch('/api/keys',{method:'POST',headers:{'X-Pair-Token':tok},body:b});msg(await r.text());}"
+                + "async function saveKeys(){let b='gemini='+encodeURIComponent(gKey.value)+'&serper='+encodeURIComponent(sKey.value)+'&groq='+encodeURIComponent(qKey.value)+'&city='+encodeURIComponent(cityIn.value);let r=await fetch('/api/keys',{method:'POST',headers:{'X-Pair-Token':tok},body:b});let res=await r.text();document.getElementById('keyResult').innerText=res;gKey.value='';sKey.value='';qKey.value='';msg('✅ تم الحفظ على التلفاز!');}"
+                + "async function testKeys(){document.getElementById('keyResult').innerText='⏳ جارٍ فحص الاتصال بالمفاتيح...';let r=await fetch('/api/test_keys',{method:'POST',headers:{'X-Pair-Token':tok}});document.getElementById('keyResult').innerText=await r.text();}"
                 + "</script></body></html>";
     }
 }
