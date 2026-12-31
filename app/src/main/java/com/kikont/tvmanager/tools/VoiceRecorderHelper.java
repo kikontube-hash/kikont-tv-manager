@@ -3,26 +3,41 @@ package com.kikont.tvmanager.tools;
 import android.Manifest;
 import android.content.Context;
 import android.content.pm.PackageManager;
+import android.media.AudioAttributes;
+import android.media.AudioFormat;
+import android.media.AudioTrack;
 import android.media.MediaRecorder;
 import android.os.Build;
 import android.speech.tts.TextToSpeech;
 
 import androidx.core.content.ContextCompat;
 
+import com.kikont.tvmanager.ai.GeminiClient;
+import com.kikont.tvmanager.security.KeyVault;
+
 import java.io.File;
 import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 public class VoiceRecorderHelper {
 
     private final Context ctx;
+    private final KeyVault vault;
+    private final GeminiClient gemini = new GeminiClient();
+    private final ExecutorService ttsExecutor = Executors.newSingleThreadExecutor();
+
     private MediaRecorder recorder;
     private File currentFile;
     private boolean recording = false;
     private TextToSpeech tts;
-    private boolean ttsReady = false;
+    private boolean arabicTtsSupported = false;
+    private volatile AudioTrack activeTrack;
+    private volatile boolean stopRequested = false;
 
     public VoiceRecorderHelper(Context ctx) {
         this.ctx = ctx.getApplicationContext();
+        this.vault = new KeyVault(this.ctx);
         initTts();
     }
 
@@ -31,24 +46,96 @@ public class VoiceRecorderHelper {
             tts = new TextToSpeech(ctx, status -> {
                 if (status == TextToSpeech.SUCCESS) {
                     int res = tts.setLanguage(new Locale("ar"));
-                    if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
-                        tts.setLanguage(Locale.getDefault());
-                    }
-                    ttsReady = true;
+                    arabicTtsSupported = (res != TextToSpeech.LANG_MISSING_DATA
+                            && res != TextToSpeech.LANG_NOT_SUPPORTED);
                 }
             });
         } catch (Exception ignored) {}
     }
 
     public void speak(String text) {
-        if (ttsReady && tts != null && text != null && !text.trim().isEmpty()) {
-            String clean = text.replaceAll("[📺🎤🔊📱▶️⏱️🌤️🕌🧠🎨•]", "");
-            if (clean.length() > 800) clean = clean.substring(0, 800);
+        if (text == null || text.trim().isEmpty()) return;
+        String clean = cleanForSpeech(text);
+        if (clean.isEmpty()) return;
+
+        stopSpeaking();
+        stopRequested = false;
+
+        if (vault.hasGeminiKey()) {
+            ttsExecutor.execute(() -> {
+                if (stopRequested) return;
+                GeminiClient.Result res = gemini.generateSpeech(vault.getGeminiKey(), clean);
+                if (!stopRequested && res.success && res.imageBytes != null && res.imageBytes.length > 0) {
+                    playPcmAudio(res.imageBytes, parseSampleRate(res.text));
+                } else if (!stopRequested && arabicTtsSupported && tts != null) {
+                    tts.speak(clean, TextToSpeech.QUEUE_FLUSH, null, "kikont_tts");
+                }
+            });
+        } else if (arabicTtsSupported && tts != null) {
             tts.speak(clean, TextToSpeech.QUEUE_FLUSH, null, "kikont_tts");
         }
     }
 
+    private String cleanForSpeech(String raw) {
+        String clean = raw.replaceAll("🎤 «.*?»", "").trim();
+        clean = clean.replaceAll("[📺🎤🔊📱▶️⏱️🌤️🧠🎨🧹🩺🚀📦📥•✅❌⚠️]", " ").trim();
+        if (clean.length() > 450) clean = clean.substring(0, 450);
+        return clean;
+    }
+
+    private int parseSampleRate(String mime) {
+        try {
+            if (mime != null && mime.contains("rate=")) {
+                String part = mime.substring(mime.indexOf("rate=") + 5).replaceAll("[^0-9].*", "");
+                int r = Integer.parseInt(part);
+                if (r >= 8000 && r <= 48000) return r;
+            }
+        } catch (Exception ignored) {}
+        return 24000;
+    }
+
+    private void playPcmAudio(byte[] pcm, int sampleRate) {
+        try {
+            int offset = (pcm.length > 44 && pcm[0] == 'R' && pcm[1] == 'I' && pcm[2] == 'F' && pcm[3] == 'F') ? 44 : 0;
+            int minBuf = AudioTrack.getMinBufferSize(
+                    sampleRate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT);
+            AudioTrack track = new AudioTrack.Builder()
+                    .setAudioAttributes(new AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                            .build())
+                    .setAudioFormat(new AudioFormat.Builder()
+                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                            .setSampleRate(sampleRate)
+                            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                            .build())
+                    .setTransferMode(AudioTrack.MODE_STREAM)
+                    .setBufferSizeInBytes(Math.max(minBuf, 8192))
+                    .build();
+
+            activeTrack = track;
+            track.play();
+            int pos = offset;
+            while (pos < pcm.length && !stopRequested) {
+                int len = Math.min(4096, pcm.length - pos);
+                track.write(pcm, pos, len);
+                pos += len;
+            }
+            track.stop();
+            track.release();
+        } catch (Exception ignored) {}
+        finally {
+            activeTrack = null;
+        }
+    }
+
     public void stopSpeaking() {
+        stopRequested = true;
+        AudioTrack t = activeTrack;
+        if (t != null) {
+            try { t.pause(); t.flush(); t.stop(); t.release(); } catch (Exception ignored) {}
+            activeTrack = null;
+        }
         if (tts != null) {
             try { tts.stop(); } catch (Exception ignored) {}
         }
@@ -88,12 +175,8 @@ public class VoiceRecorderHelper {
 
     public File stopRecording() {
         if (!recording || recorder == null) return null;
-        try {
-            recorder.stop();
-        } catch (Exception ignored) {}
-        try {
-            recorder.release();
-        } catch (Exception ignored) {}
+        try { recorder.stop(); } catch (Exception ignored) {}
+        try { recorder.release(); } catch (Exception ignored) {}
         recorder = null;
         recording = false;
         return currentFile;
@@ -110,15 +193,16 @@ public class VoiceRecorderHelper {
     public String testMicrophone() {
         if (!hasMicPermission()) return "مرفوض: لم يتم منح إذن الميكروفون.";
         if (!ctx.getPackageManager().hasSystemFeature(PackageManager.FEATURE_MICROPHONE)) {
-            return "تحذير: لا يظهر ميكروفون مدمج (تأكد من توصيل ريموت بميكروفون أو ميكروفون USB).";
+            return "تحذير: لا يظهر ميكروفون مدمج (يمكنك التحدث عبر الهاتف).";
         }
         boolean ok = startRecording();
-        if (!ok) return "فشل: تعذر فتح الميكروفون (قد يكون مستخدماً من تطبيق آخر).";
+        if (!ok) return "فشل: تعذر فتح الميكروفون.";
         stopAndDiscard();
-        return "يعمل بنجاح (التسجيل المباشر جاهز للصناديق الصينية).";
+        return "يعمل بنجاح (التسجيل المباشر جاهز).";
     }
 
     public void destroy() {
+        stopSpeaking();
         stopAndDiscard();
         if (tts != null) {
             try {
