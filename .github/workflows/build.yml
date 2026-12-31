@@ -1,4 +1,4 @@
-name: Build Kikon TV Manager APK
+name: Build Kikont TV Manager APK
 
 on:
   workflow_dispatch:
@@ -23,6 +23,13 @@ jobs:
         with:
           gradle-version: '8.13'
           validate-wrappers: false
+
+      - name: Sync Gold K Logo to Phone App
+        run: |
+          if [ -f app/src/main/res/drawable/ic_app_logo.png ]; then
+            rm -f phone/src/main/res/drawable/ic_phone_logo.xml
+            cp app/src/main/res/drawable/ic_app_logo.png phone/src/main/res/drawable/ic_phone_logo.png
+          fi
 
       - name: Build Phone Remote APK
         run: gradle :phone:assembleDebug --no-daemon
