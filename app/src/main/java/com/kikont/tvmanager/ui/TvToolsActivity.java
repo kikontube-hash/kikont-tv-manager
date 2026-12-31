@@ -12,7 +12,6 @@ import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
 import android.util.TypedValue;
-import android.view.KeyEvent;
 import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.LinearLayout;
@@ -24,6 +23,7 @@ import androidx.appcompat.app.AppCompatActivity;
 import com.kikont.tvmanager.security.QrCompanionServer;
 import com.kikont.tvmanager.tools.BoxDoctorTool;
 import com.kikont.tvmanager.tools.TvBoxTools;
+import com.kikont.tvmanager.tv.TvRemoteNavigator;
 import com.kikont.tvmanager.tv.TvUiHelper;
 
 import java.io.File;
@@ -42,11 +42,11 @@ public class TvToolsActivity extends AppCompatActivity {
     private final BroadcastReceiver dpadReceiver = new BroadcastReceiver() {
         @Override
         public void onReceive(Context context, Intent intent) {
-            String key = intent.getStringExtra(QrCompanionServer.EXTRA_DPAD_KEY);
-            int code = mapKey(key);
-            if (code != 0) {
-                getWindow().getDecorView().dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, code));
-                getWindow().getDecorView().dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, code));
+            if (QrCompanionServer.ACTION_REMOTE_DPAD.equals(intent.getAction())) {
+                TvRemoteNavigator.handleDpadOnActivity(TvToolsActivity.this,
+                        intent.getStringExtra(QrCompanionServer.EXTRA_DPAD_KEY));
+            } else if (QrCompanionServer.ACTION_FILE_RECEIVED.equals(intent.getAction())) {
+                loadReceivedFiles();
             }
         }
     };
@@ -199,20 +199,13 @@ public class TvToolsActivity extends AppCompatActivity {
         }
     }
 
-    private int mapKey(String k) {
-        if ("DPAD_UP".equals(k)) return KeyEvent.KEYCODE_DPAD_UP;
-        if ("DPAD_DOWN".equals(k)) return KeyEvent.KEYCODE_DPAD_DOWN;
-        if ("DPAD_LEFT".equals(k)) return KeyEvent.KEYCODE_DPAD_LEFT;
-        if ("DPAD_RIGHT".equals(k)) return KeyEvent.KEYCODE_DPAD_RIGHT;
-        if ("DPAD_CENTER".equals(k)) return KeyEvent.KEYCODE_DPAD_CENTER;
-        if ("BACK".equals(k)) return KeyEvent.KEYCODE_BACK;
-        return 0;
-    }
-
     @Override
     protected void onResume() {
         super.onResume();
-        IntentFilter f = new IntentFilter(QrCompanionServer.ACTION_REMOTE_DPAD);
+        TvRemoteNavigator.setAppInForeground(true);
+        IntentFilter f = new IntentFilter();
+        f.addAction(QrCompanionServer.ACTION_REMOTE_DPAD);
+        f.addAction(QrCompanionServer.ACTION_FILE_RECEIVED);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             registerReceiver(dpadReceiver, f, Context.RECEIVER_NOT_EXPORTED);
         } else {
@@ -222,6 +215,7 @@ public class TvToolsActivity extends AppCompatActivity {
 
     @Override
     protected void onPause() {
+        TvRemoteNavigator.setAppInForeground(false);
         try { unregisterReceiver(dpadReceiver); } catch (Exception ignored) {}
         super.onPause();
     }
