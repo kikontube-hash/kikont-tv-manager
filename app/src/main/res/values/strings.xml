@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Kikont TV Manager</string>
+    <string name="accessibility_service_label">Kikont TV Manager (زر الريموت)</string>
+    <string name="accessibility_service_desc">يسمح بفتح نافذة المساعد الصوتي Kikont TV Manager عبر الزر المخصص في الريموت كنترول وقراءة الشاشة عند الطلب.</string>
+</resources>
