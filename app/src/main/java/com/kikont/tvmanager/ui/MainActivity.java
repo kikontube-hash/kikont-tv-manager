@@ -17,7 +17,6 @@ import android.os.Handler;
 import android.os.Looper;
 import android.util.TypedValue;
 import android.view.Gravity;
-import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
@@ -38,10 +37,10 @@ import com.kikont.tvmanager.ai.AssistantBrain;
 import com.kikont.tvmanager.search.ImageSearchManager;
 import com.kikont.tvmanager.security.KeyVault;
 import com.kikont.tvmanager.security.QrCompanionServer;
-import com.kikont.tvmanager.tools.BoxDoctorTool;
 import com.kikont.tvmanager.tools.TvBoxTools;
 import com.kikont.tvmanager.tools.VoiceRecorderHelper;
 import com.kikont.tvmanager.tv.TvOverlayService;
+import com.kikont.tvmanager.tv.TvRemoteNavigator;
 import com.kikont.tvmanager.tv.TvUiHelper;
 
 import java.io.ByteArrayOutputStream;
@@ -77,17 +76,39 @@ public class MainActivity extends AppCompatActivity {
             String action = intent.getAction();
             if (QrCompanionServer.ACTION_REMOTE_COMMAND.equals(action)) {
                 String cmd = intent.getStringExtra(QrCompanionServer.EXTRA_COMMAND_TEXT);
-                if (cmd != null && !cmd.trim().isEmpty()) sendTextCommand(cmd.trim());
+                if (cmd != null && !cmd.trim().isEmpty()) {
+                    promptInput.setText("");
+                    sendTextCommand(cmd.trim());
+                }
+            } else if (QrCompanionServer.ACTION_PHONE_VOICE_DONE.equals(action)) {
+                String reply = intent.getStringExtra(QrCompanionServer.EXTRA_COMMAND_TEXT);
+                if (reply != null && !reply.trim().isEmpty()) {
+                    appendBotBubble(reply, null, null);
+                    if (vault.isTtsEnabled()) voice.speak(reply);
+                }
+            } else if (QrCompanionServer.ACTION_LIVE_TYPING.equals(action)) {
+                String tgt = intent.getStringExtra(QrCompanionServer.EXTRA_TYPING_TARGET);
+                String txt = intent.getStringExtra(QrCompanionServer.EXTRA_TYPING_TEXT);
+                if ("cmd".equals(tgt) && txt != null) {
+                    promptInput.setText(txt);
+                    promptInput.setSelection(txt.length());
+                    statusText.setText("✍️ جارٍ الكتابة من الهاتف...");
+                } else if ("key".equals(tgt) && txt != null) {
+                    statusText.setText("🔑 " + txt);
+                }
+            } else if (QrCompanionServer.ACTION_KEYS_UPDATED.equals(action)) {
+                String summary = intent.getStringExtra(QrCompanionServer.EXTRA_STATUS_TEXT);
+                if (summary != null) {
+                    statusText.setText("✅ تم تحديث وحفظ المفاتيح من الهاتف!");
+                    appendBotBubble(summary, null, null);
+                }
             } else if (QrCompanionServer.ACTION_FILE_RECEIVED.equals(action)) {
                 String path = intent.getStringExtra(QrCompanionServer.EXTRA_FILE_PATH);
                 String name = intent.getStringExtra(QrCompanionServer.EXTRA_FILE_NAME);
                 if (path != null) addReceivedFileBanner(new File(path), name);
             } else if (QrCompanionServer.ACTION_REMOTE_DPAD.equals(action)) {
-                int code = mapKey(intent.getStringExtra(QrCompanionServer.EXTRA_DPAD_KEY));
-                if (code != 0) {
-                    getWindow().getDecorView().dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, code));
-                    getWindow().getDecorView().dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, code));
-                }
+                TvRemoteNavigator.handleDpadOnActivity(MainActivity.this,
+                        intent.getStringExtra(QrCompanionServer.EXTRA_DPAD_KEY));
             }
         }
     };
@@ -175,9 +196,10 @@ public class MainActivity extends AppCompatActivity {
         root.addView(quickBar);
 
         statusText = new TextView(this);
-        statusText.setTextColor(Color.parseColor("#94A3B8"));
-        statusText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        statusText.setText("📱 ريموت الهاتف جاهز على: " + qrServer.getServerUrl() + " (اقترن مرة واحدة من الإعدادات/QR)");
+        statusText.setTextColor(Color.parseColor("#22C55E"));
+        statusText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        statusText.setText("📱 ريموت الهاتف جاهز: " + qrServer.getServerUrl()
+                + (vault.hasGeminiKey() ? " | ✅ Gemini محفوظ" : " | ⚠️ أضف مفتاح Gemini من الإعدادات/QR"));
         statusText.setPadding(4, 0, 4, 8);
         root.addView(statusText);
 
@@ -217,7 +239,7 @@ public class MainActivity extends AppCompatActivity {
         root.addView(inputBar);
 
         setContentView(root);
-        appendBotBubble("مرحباً بك في Kikont TV Manager! تم تحسين التنقل بالريموت بدون فأرة — استعمل الأسهم وOK، أو تحكم وتحدث وأرسل الملفات من هاتفك.", null, null);
+        appendBotBubble("مرحباً بك في Kikont TV Manager! تم إضافة زر الميكروفون المضيء على الهاتف والتزامن المباشر.", null, null);
         toolsBtn.requestFocus();
     }
 
@@ -252,10 +274,7 @@ public class MainActivity extends AppCompatActivity {
     private void toggleVoice() {
         voice.stopSpeaking();
         if (!voice.isRecording()) {
-            if (!voice.hasMicPermission()) {
-                requestMicIfNeeded();
-                return;
-            }
+            if (!voice.hasMicPermission()) { requestMicIfNeeded(); return; }
             if (voice.startRecording()) {
                 micButton.setText("⏹️ إيقاف");
                 statusText.setText("🎙️ أستمع إليك...");
@@ -433,23 +452,17 @@ public class MainActivity extends AppCompatActivity {
         dlg.show();
     }
 
-    private int mapKey(String k) {
-        if ("DPAD_UP".equals(k)) return KeyEvent.KEYCODE_DPAD_UP;
-        if ("DPAD_DOWN".equals(k)) return KeyEvent.KEYCODE_DPAD_DOWN;
-        if ("DPAD_LEFT".equals(k)) return KeyEvent.KEYCODE_DPAD_LEFT;
-        if ("DPAD_RIGHT".equals(k)) return KeyEvent.KEYCODE_DPAD_RIGHT;
-        if ("DPAD_CENTER".equals(k)) return KeyEvent.KEYCODE_DPAD_CENTER;
-        if ("BACK".equals(k)) return KeyEvent.KEYCODE_BACK;
-        return 0;
-    }
-
     @Override
     protected void onResume() {
         super.onResume();
+        TvRemoteNavigator.setAppInForeground(true);
         IntentFilter filter = new IntentFilter();
         filter.addAction(QrCompanionServer.ACTION_REMOTE_COMMAND);
+        filter.addAction(QrCompanionServer.ACTION_PHONE_VOICE_DONE);
         filter.addAction(QrCompanionServer.ACTION_FILE_RECEIVED);
         filter.addAction(QrCompanionServer.ACTION_REMOTE_DPAD);
+        filter.addAction(QrCompanionServer.ACTION_LIVE_TYPING);
+        filter.addAction(QrCompanionServer.ACTION_KEYS_UPDATED);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             registerReceiver(remoteReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
         } else {
@@ -459,6 +472,7 @@ public class MainActivity extends AppCompatActivity {
 
     @Override
     protected void onPause() {
+        TvRemoteNavigator.setAppInForeground(false);
         try { unregisterReceiver(remoteReceiver); } catch (Exception ignored) {}
         super.onPause();
     }
