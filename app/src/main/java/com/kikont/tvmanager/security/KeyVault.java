@@ -39,6 +39,8 @@ public class KeyVault {
     private static final String PREF_MEMORY_LIST = "pref_memory_list";
     private static final String PREF_CITY = "pref_city";
     private static final String PREF_PAIRING_TOKEN = "pref_pairing_token";
+    private static final String PREF_PAIRED_TV_IP = "pref_paired_tv_ip";
+    private static final String PREF_PAIRED_TV_TOKEN = "pref_paired_tv_token";
 
     private final SharedPreferences prefs;
 
@@ -136,6 +138,14 @@ public class KeyVault {
         String token = UUID.randomUUID().toString().replace("-", "").substring(0, 16);
         prefs.edit().putString(PREF_PAIRING_TOKEN, token).apply();
     }
+
+    public void setPairedTvInfo(String ip, String token) {
+        prefs.edit().putString(PREF_PAIRED_TV_IP, ip == null ? "" : ip.trim())
+                .putString(PREF_PAIRED_TV_TOKEN, token == null ? "" : token.trim())
+                .apply();
+    }
+    public String getPairedTvIp() { return prefs.getString(PREF_PAIRED_TV_IP, ""); }
+    public String getPairedTvToken() { return prefs.getString(PREF_PAIRED_TV_TOKEN, ""); }
 
     public int getFontSizeSp() { return prefs.getInt(PREF_FONT_SIZE, 18); }
     public void setFontSizeSp(int sp) { prefs.edit().putInt(PREF_FONT_SIZE, Math.max(14, Math.min(28, sp))).apply(); }
