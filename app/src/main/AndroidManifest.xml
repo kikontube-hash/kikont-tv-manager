@@ -51,6 +51,11 @@
             android:exported="false" />
 
         <activity
+            android:name=".ui.PhoneRemoteActivity"
+            android:exported="false"
+            android:windowSoftInputMode="stateHidden|adjustResize" />
+
+        <activity
             android:name=".tv.PopupChatActivity"
             android:exported="false"
             android:launchMode="singleInstance"
