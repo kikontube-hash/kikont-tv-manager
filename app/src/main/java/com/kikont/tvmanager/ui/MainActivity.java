@@ -22,6 +22,7 @@ import android.view.ViewGroup;
 import android.view.Window;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -139,13 +140,14 @@ public class MainActivity extends AppCompatActivity {
     private void buildUi() {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(24, 20, 24, 20);
+        root.setPadding(20, 18, 20, 18);
         try {
             root.setBackgroundColor(Color.parseColor(vault.getBgColorHex()));
         } catch (Exception e) {
             root.setBackgroundColor(Color.parseColor("#0F172A"));
         }
 
+        // الصف 1: العنوان + الإعدادات / QR
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
@@ -153,33 +155,43 @@ public class MainActivity extends AppCompatActivity {
         TextView title = new TextView(this);
         title.setText("📺 Kikont TV Manager");
         title.setTextColor(Color.parseColor("#38BDF8"));
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 21);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
         header.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        Button toolsBtn = TvUiHelper.createTvButton(this, "🧰 أدوات الصندوق", "#22C55E", "#0F172A");
-        toolsBtn.setOnClickListener(v -> startActivity(new Intent(this, TvToolsActivity.class)));
-        header.addView(toolsBtn);
-
-        Button popupBtn = TvUiHelper.createTvButton(this, "النافذة المنبثقة", "#1E293B", "#FFFFFF");
-        popupBtn.setOnClickListener(v -> TvOverlayService.togglePopup(this));
-        header.addView(popupBtn);
-
-        Button diagBtn = TvUiHelper.createTvButton(this, "تشخيص", "#1E293B", "#FFFFFF");
-        diagBtn.setOnClickListener(v -> startActivity(new Intent(this, DiagnosticsActivity.class)));
-        header.addView(diagBtn);
 
         Button settingsBtn = TvUiHelper.createTvButton(this, "⚙️ الإعدادات / QR", "#38BDF8", "#0F172A");
         settingsBtn.setOnClickListener(v -> startActivity(new Intent(this, SettingsActivity.class)));
         header.addView(settingsBtn);
         root.addView(header);
 
+        // الصف 2: زر واضح وكبير بعرض الشاشة لوضع الهاتف
+        Button phoneModeBtn = TvUiHelper.createTvButton(
+                this, "📱 وضع الهاتف (ريموت + ميكروفون مباشر للتلفاز)", "#0284C7", "#FFFFFF");
+        phoneModeBtn.setOnClickListener(v -> startActivity(new Intent(this, PhoneRemoteActivity.class)));
+        LinearLayout.LayoutParams pmp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        pmp.setMargins(0, 8, 0, 6);
+        root.addView(phoneModeBtn, pmp);
+
+        // الصف 3: شريط أدوات قابل للتمرير (لا يختفي أي زر أبداً)
+        HorizontalScrollView hsv = new HorizontalScrollView(this);
+        hsv.setFocusable(false);
+        hsv.setDescendantFocusability(ViewGroup.FOCUS_AFTER_DESCENDANTS);
+        hsv.setHorizontalScrollBarEnabled(false);
+
         LinearLayout quickBar = new LinearLayout(this);
         quickBar.setOrientation(LinearLayout.HORIZONTAL);
-        quickBar.setPadding(0, 8, 0, 8);
 
-        Button phoneModeBtn = TvUiHelper.createTvButton(this, "📱 وضع ريموت الهاتف", "#0284C7", "#FFFFFF");
-        phoneModeBtn.setOnClickListener(v -> startActivity(new Intent(this, PhoneRemoteActivity.class)));
-        quickBar.addView(phoneModeBtn);
+        Button toolsBtn = TvUiHelper.createTvButton(this, "🧰 أدوات الصندوق", "#22C55E", "#0F172A");
+        toolsBtn.setOnClickListener(v -> startActivity(new Intent(this, TvToolsActivity.class)));
+        quickBar.addView(toolsBtn);
+
+        Button popupBtn = TvUiHelper.createTvButton(this, "النافذة المنبثقة", "#1E293B", "#FFFFFF");
+        popupBtn.setOnClickListener(v -> TvOverlayService.togglePopup(this));
+        quickBar.addView(popupBtn);
+
+        Button diagBtn = TvUiHelper.createTvButton(this, "تشخيص", "#1E293B", "#FFFFFF");
+        diagBtn.setOnClickListener(v -> startActivity(new Intent(this, DiagnosticsActivity.class)));
+        quickBar.addView(diagBtn);
 
         Button boostBtn = TvUiHelper.createTvButton(this, "🧹 تسريع الرام", "#1E293B", "#FFFFFF");
         boostBtn.setOnClickListener(v -> appendBotBubble(TvBoxTools.boostBoxRam(this), null, null));
@@ -194,17 +206,19 @@ public class MainActivity extends AppCompatActivity {
             voice.stopSpeaking();
             brain.resetConversation();
             chatContainer.removeAllViews();
-            appendBotBubble("تم بدء محادثة جديدة. تنقل بالريموت واضغط OK!", null, null);
+            appendBotBubble("تم بدء محادثة جديدة!", null, null);
         });
         quickBar.addView(newChatBtn);
-        root.addView(quickBar);
+
+        hsv.addView(quickBar);
+        root.addView(hsv);
 
         statusText = new TextView(this);
         statusText.setTextColor(Color.parseColor("#22C55E"));
-        statusText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-        statusText.setText("📱 ريموت الهاتف جاهز: " + qrServer.getServerUrl()
+        statusText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        statusText.setText("📱 IP التلفاز: " + qrServer.getServerUrl()
                 + (vault.hasGeminiKey() ? " | ✅ Gemini محفوظ" : " | ⚠️ أضف مفتاح Gemini من الإعدادات/QR"));
-        statusText.setPadding(4, 0, 4, 8);
+        statusText.setPadding(4, 4, 4, 8);
         root.addView(statusText);
 
         chatScroll = new ScrollView(this);
@@ -218,14 +232,14 @@ public class MainActivity extends AppCompatActivity {
         LinearLayout inputBar = new LinearLayout(this);
         inputBar.setOrientation(LinearLayout.HORIZONTAL);
         inputBar.setGravity(Gravity.CENTER_VERTICAL);
-        inputBar.setPadding(0, 12, 0, 0);
+        inputBar.setPadding(0, 10, 0, 0);
 
         micButton = TvUiHelper.createTvButton(this, "🎤 تحدث", "#22C55E", "#0F172A");
         micButton.setOnClickListener(v -> toggleVoice());
         inputBar.addView(micButton);
 
         promptInput = new EditText(this);
-        promptInput.setHint("اكتب سؤالك أو استخدم ريموت الهاتف...");
+        promptInput.setHint("اكتب سؤالك هنا...");
         TvUiHelper.styleTvEditText(promptInput);
         LinearLayout.LayoutParams ep = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         ep.setMargins(8, 0, 8, 0);
@@ -243,8 +257,8 @@ public class MainActivity extends AppCompatActivity {
         root.addView(inputBar);
 
         setContentView(root);
-        appendBotBubble("مرحباً بك في Kikont TV Manager! ثبّت نفس التطبيق على هاتفك واضغط «📱 وضع ريموت الهاتف» للميكروفون المضيء المباشر والتحكم الكامل!", null, null);
-        toolsBtn.requestFocus();
+        appendBotBubble("مرحباً بك في Kikont TV Manager!", null, null);
+        phoneModeBtn.requestFocus();
     }
 
     private void addReceivedFileBanner(File file, String name) {
@@ -268,7 +282,7 @@ public class MainActivity extends AppCompatActivity {
         executor.execute(() -> {
             AssistantBrain.BrainResponse res = brain.processText(text, null, null);
             mainHandler.post(() -> {
-                statusText.setText("📱 ريموت الهاتف: " + qrServer.getServerUrl());
+                statusText.setText("📱 IP التلفاز: " + qrServer.getServerUrl());
                 appendBotBubble(res.replyText, res.images, res.generatedImage);
                 if (vault.isTtsEnabled()) voice.speak(res.replyText);
             });
@@ -283,7 +297,7 @@ public class MainActivity extends AppCompatActivity {
                 micButton.setText("⏹️ إيقاف");
                 statusText.setText("🎙️ أستمع إليك...");
             } else {
-                Toast.makeText(this, "لا يوجد ميكروفون؛ استخدم وضع ريموت الهاتف!", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, "لا يوجد ميكروفون؛ استخدم وضع الهاتف!", Toast.LENGTH_SHORT).show();
             }
         } else {
             File audioFile = voice.stopRecording();
@@ -295,7 +309,7 @@ public class MainActivity extends AppCompatActivity {
                 //noinspection ResultOfMethodCallIgnored
                 audioFile.delete();
                 mainHandler.post(() -> {
-                    statusText.setText("📱 ريموت الهاتف: " + qrServer.getServerUrl());
+                    statusText.setText("📱 IP التلفاز: " + qrServer.getServerUrl());
                     appendBotBubble(res.replyText, res.images, res.generatedImage);
                     if (vault.isTtsEnabled()) voice.speak(res.replyText);
                 });
@@ -315,7 +329,7 @@ public class MainActivity extends AppCompatActivity {
             AssistantBrain.BrainResponse res = brain.processText(
                     "حلّل هذه الصورة واشرح تفاصيلها بالعربية.", imgBytes, "image/jpeg");
             mainHandler.post(() -> {
-                statusText.setText("📱 ريموت الهاتف: " + qrServer.getServerUrl());
+                statusText.setText("📱 IP التلفاز: " + qrServer.getServerUrl());
                 appendBotBubble(res.replyText, null, null);
             });
         });
