@@ -1,36 +1,73 @@
-plugins {
-    id 'com.android.application'
-}
+name: Build Kikont TV Manager APK
 
-android {
-    namespace 'com.kikont.tvmanager'
-    compileSdk 36
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
 
-    defaultConfig {
-        applicationId "com.kikont.tvmanager"
-        minSdk 24
-        targetSdk 35
-        versionCode 1
-        versionName "1.0.0"
-    }
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
-    buildTypes {
-        release {
-            minifyEnabled false
-            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
-        }
-    }
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
 
-    compileOptions {
-        sourceCompatibility JavaVersion.VERSION_17
-        targetCompatibility JavaVersion.VERSION_17
-    }
-}
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: '8.13'
+          validate-wrappers: false
 
-dependencies {
-    implementation 'androidx.appcompat:appcompat:1.7.0'
-    implementation 'androidx.core:core:1.15.0'
-    implementation 'com.google.android.material:material:1.12.0'
-    implementation 'com.squareup.okhttp3:okhttp:4.12.0'
-    implementation 'com.google.zxing:core:3.5.3'
-}
+      - name: Cache Signing Keystore for Direct Updates
+        uses: actions/cache@v4
+        with:
+          path: ~/.android
+          key: kikont-android-keystore-v1
+
+      - name: Ensure Fixed Debug Keystore Exists
+        run: |
+          mkdir -p ~/.android
+          if [ ! -f ~/.android/debug.keystore ]; then
+            keytool -genkey -v -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
+      - name: Sync Gold K Logo to Phone App
+        run: |
+          if [ -f app/src/main/res/drawable/ic_app_logo.png ]; then
+            rm -f phone/src/main/res/drawable/ic_phone_logo.xml
+            cp app/src/main/res/drawable/ic_app_logo.png phone/src/main/res/drawable/ic_phone_logo.png
+          fi
+
+      - name: Build Phone Remote APK
+        run: gradle :phone:assembleDebug -Pvc=${{ github.run_number }} -Pvn=2.${{ github.run_number }} --no-daemon
+
+      - name: Pack Phone APK inside TV App Assets
+        run: |
+          mkdir -p app/src/main/assets
+          cp phone/build/outputs/apk/debug/phone-debug.apk app/src/main/assets/kikont-phone.apk
+
+      - name: Build TV Manager APK
+        run: gradle :app:assembleDebug -Pvc=${{ github.run_number }} -Pvn=2.${{ github.run_number }} --no-daemon
+
+      - name: Rename APKs Clearly
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk Kikont-TV-Manager.apk
+          cp phone/build/outputs/apk/debug/phone-debug.apk Kikon-Phone-Remote.apk
+
+      - name: Upload TV APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: kikont-tv-manager-APK
+          path: Kikont-TV-Manager.apk
+
+      - name: Upload Phone Remote APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: kikont-phone-remote-APK
+          path: Kikon-Phone-Remote.apk
