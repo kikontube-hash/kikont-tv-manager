@@ -23,6 +23,7 @@ public class GroqClient {
 
     private static final String CHAT_URL = "https://api.groq.com/openai/v1/chat/completions";
     private static final String AUDIO_URL = "https://api.groq.com/openai/v1/audio/transcriptions";
+    private static final String SPEECH_URL = "https://api.groq.com/openai/v1/audio/speech";
     private static final String MODELS_URL = "https://api.groq.com/openai/v1/models";
     private static final MediaType JSON_TYPE = MediaType.parse("application/json; charset=utf-8");
 
@@ -70,6 +71,44 @@ public class GroqClient {
             if (keys.size() > 1) vault.rotateGroqKey();
         }
         return last;
+    }
+
+    public GeminiClient.Result generateArabicSpeechWithRotation(KeyVault vault, String text) {
+        List<String> keys = vault.getGroqKeys();
+        if (keys.isEmpty() || text == null || text.trim().isEmpty()) {
+            return new GeminiClient.Result(false, "", null, "", "لا يوجد مفتاح Groq");
+        }
+        String chunk = text.trim();
+        if (chunk.length() > 195) chunk = chunk.substring(0, 195);
+        String lastErr = "";
+        for (int i = 0; i < keys.size(); i++) {
+            String key = vault.getGroqKey().trim();
+            try {
+                JSONObject body = new JSONObject()
+                        .put("model", "canopylabs/orpheus-arabic-saudi")
+                        .put("input", chunk)
+                        .put("voice", "fahad")
+                        .put("response_format", "wav");
+                Request req = new Request.Builder()
+                        .url(SPEECH_URL)
+                        .addHeader("Authorization", "Bearer " + key)
+                        .post(RequestBody.create(body.toString(), JSON_TYPE))
+                        .build();
+                try (Response resp = client.newCall(req).execute()) {
+                    if (resp.isSuccessful() && resp.body() != null) {
+                        byte[] wav = resp.body().bytes();
+                        if (wav.length > 44) {
+                            return new GeminiClient.Result(true, "audio/wav", wav, "Groq Orpheus", "");
+                        }
+                    }
+                    lastErr = "HTTP " + resp.code();
+                }
+            } catch (Exception e) {
+                lastErr = e.getMessage();
+            }
+            if (keys.size() > 1) vault.rotateGroqKey();
+        }
+        return new GeminiClient.Result(false, "", null, "", lastErr);
     }
 
     public String transcribeAudio(String apiKey, File audioFile, String mimeType) {
@@ -196,7 +235,7 @@ public class GroqClient {
                     .get()
                     .build();
             try (Response resp = client.newCall(req).execute()) {
-                if (resp.isSuccessful()) return "يعمل بنجاح (صور + Whisper)";
+                if (resp.isSuccessful()) return "يعمل بنجاح (صور + Whisper + Orpheus)";
                 return "فشل (HTTP " + resp.code() + ")";
             }
         } catch (Exception e) {
