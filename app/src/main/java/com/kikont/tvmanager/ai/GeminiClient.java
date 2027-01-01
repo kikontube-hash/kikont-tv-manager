@@ -40,9 +40,9 @@ public class GeminiClient {
     );
 
     private static final List<String> TTS_MODELS = Arrays.asList(
+            "gemini-2.5-flash-preview-tts",
             "gemini-3.8-flash-lite-tts",
-            "gemini-3.8-flash-tts",
-            "gemini-2.5-flash-preview-tts"
+            "gemini-3.8-flash-tts"
     );
 
     private final OkHttpClient client = new OkHttpClient.Builder()
@@ -72,8 +72,7 @@ public class GeminiClient {
         if (keys.isEmpty()) return new Result(false, "", null, "", "لا يوجد مفتاح Gemini محفوظ");
         String lastErr = "";
         for (int attempt = 0; attempt < keys.size(); attempt++) {
-            String key = vault.getGeminiKey();
-            Result res = chat(key, contents, systemInstruction);
+            Result res = chat(vault.getGeminiKey(), contents, systemInstruction);
             if (res.success) return res;
             lastErr = res.error;
             if (keys.size() > 1) vault.rotateGeminiKey();
@@ -215,15 +214,17 @@ public class GeminiClient {
         String lastError = "";
         for (String model : TTS_MODELS) {
             try {
+                JSONObject voiceCfg = "gemini-2.5-flash-preview-tts".equals(model)
+                        ? new JSONObject().put("prebuiltVoiceConfig", new JSONObject().put("voiceName", "Kore"))
+                        : new JSONObject().put("voice", "Kore");
+
                 JSONObject body = new JSONObject();
                 body.put("contents", new JSONArray().put(
                         new JSONObject().put("parts", new JSONArray().put(
                                 new JSONObject().put("text", text.trim())))));
                 body.put("generationConfig", new JSONObject()
                         .put("responseModalities", new JSONArray().put("AUDIO"))
-                        .put("speechConfig", new JSONObject().put("voiceConfig",
-                                new JSONObject().put("prebuiltVoiceConfig",
-                                        new JSONObject().put("voiceName", "Kore")))));
+                        .put("speechConfig", new JSONObject().put("voiceConfig", voiceCfg)));
 
                 String url = BASE_URL + model + ":generateContent?key=" + apiKey.trim();
                 Request req = new Request.Builder()
@@ -288,7 +289,7 @@ public class GeminiClient {
                 lastError = res.error;
             }
             return new Result(false, "", null, "",
-                    "تعذر إنشاء الصورة (قد يتطلب النموذج حصة مدفوعة): " + lastError);
+                    "تعذر إنشاء الصورة: " + lastError);
         } catch (Exception e) {
             return new Result(false, "", null, "", e.getMessage());
         }
