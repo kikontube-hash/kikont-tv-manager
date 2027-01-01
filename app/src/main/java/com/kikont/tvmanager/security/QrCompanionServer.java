@@ -245,11 +245,10 @@ public class QrCompanionServer {
                 Map<String, String> params = parseForm(bodyStr);
                 String text = params.get("text");
                 if (text != null) {
-                    text = text.replaceAll("🎤 «.*?»", "").replaceAll("[📺🎤🔊📱▶️⏱️🌤️🧠🎨🧹🩺🚀📦📥•✅❌⚠️]", " ").trim();
-                    if (text.length() > 450) text = text.substring(0, 450);
+                    text = text.replaceAll("🎤 «.*?»", "").replaceAll("[📺🎤🔊📱▶️⏱️🌤️🧠🎨🧹🩺🚀📦📥•✅❌⚠️📖🎬🌙⏰]", " ").trim();
                 }
                 GeminiClient gem = new GeminiClient();
-                GeminiClient.Result res = gem.generateSpeech(vault.getGeminiKey(), text);
+                GeminiClient.Result res = gem.generateSpeechWithRotation(vault, text);
                 if (!res.success || res.imageBytes == null) {
                     sendText(out, 500, "text/plain; charset=UTF-8", "TTS Error", null);
                     return;
@@ -273,6 +272,19 @@ public class QrCompanionServer {
             if ("GET".equals(method) && "/api/status".equals(path)) {
                 if (!isPaired) { sendText(out, 403, "text/plain; charset=UTF-8", "غير مقترن", null); return; }
                 sendText(out, 200, "text/plain; charset=UTF-8", buildKeysSummary(), null);
+                return;
+            }
+
+            if ("POST".equals(method) && "/api/rotate_key".equals(path)) {
+                if (!isPaired) { sendText(out, 403, "text/plain; charset=UTF-8", "غير مقترن", null); return; }
+                vault.rotateGeminiKey();
+                vault.rotateGroqKey();
+                String summary = buildKeysSummary();
+                Intent ki = new Intent(ACTION_KEYS_UPDATED);
+                ki.setPackage(ctx.getPackageName());
+                ki.putExtra(EXTRA_STATUS_TEXT, summary);
+                ctx.sendBroadcast(ki);
+                sendText(out, 200, "text/plain; charset=UTF-8", summary, null);
                 return;
             }
 
@@ -317,9 +329,9 @@ public class QrCompanionServer {
                 String ser = params.get("serper");
                 String groq = params.get("groq");
                 String city = params.get("city");
-                if (g != null && !g.trim().isEmpty()) vault.setGeminiKey(g.trim());
+                if (g != null && !g.trim().isEmpty()) vault.addGeminiKey(g.trim());
                 if (ser != null && !ser.trim().isEmpty()) vault.setSerperKey(ser.trim());
-                if (groq != null && !groq.trim().isEmpty()) vault.setGroqKey(groq.trim());
+                if (groq != null && !groq.trim().isEmpty()) vault.addGroqKey(groq.trim());
                 if (city != null && !city.trim().isEmpty()) vault.setCity(city.trim());
 
                 String summary = buildKeysSummary();
@@ -336,9 +348,9 @@ public class QrCompanionServer {
                 if (!isPaired) { sendText(out, 403, "text/plain; charset=UTF-8", "غير مقترن", null); return; }
                 GeminiClient gem = new GeminiClient();
                 GroqClient grq = new GroqClient();
-                String res = "🔍 نتيجة فحص المفاتيح:\n"
-                        + "• Gemini: " + gem.testKey(vault.getGeminiKey()) + "\n"
-                        + "• Groq: " + grq.testKey(vault.getGroqKey()) + "\n"
+                String res = "🔍 فحص جميع المفاتيح المحفوظة:\n"
+                        + "• Gemini:\n" + gem.testAllKeys(vault) + "\n"
+                        + "• Groq:\n" + grq.testAllKeys(vault) + "\n"
                         + "• Serper: " + (vault.hasSerperKey() ? "محفوظ ✓" : "غير مضاف (اختياري)");
 
                 Intent ki = new Intent(ACTION_KEYS_UPDATED);
@@ -441,9 +453,11 @@ public class QrCompanionServer {
     }
 
     private String buildKeysSummary() {
-        return "✅ حالة الحفظ على التلفاز (مشفّرة في Keystore):\n"
-                + "• Gemini: " + (vault.hasGeminiKey() ? "محفوظ ✓" : "غير محفوظ ✗") + "\n"
-                + "• Groq: " + (vault.hasGroqKey() ? "محفوظ ✓" : "غير مضاف (اختياري)") + "\n"
+        int gCount = vault.getGeminiKeys().size();
+        int qCount = vault.getGroqKeys().size();
+        return "✅ المفاتيح المحفوظة (التنقل تلقائي عند انتهاء الرصيد):\n"
+                + "• Gemini: " + (gCount > 0 ? gCount + " مفتاح (النشط #" + (vault.getActiveGeminiIndex() + 1) + ") ✓" : "غير محفوظ ✗") + "\n"
+                + "• Groq: " + (qCount > 0 ? qCount + " مفتاح (النشط #" + (vault.getActiveGroqIndex() + 1) + ") ✓" : "غير مضاف (اختياري)") + "\n"
                 + "• Serper: " + (vault.hasSerperKey() ? "محفوظ ✓" : "غير مضاف (اختياري)") + "\n"
                 + "• المدينة: " + vault.getCity();
     }
@@ -544,7 +558,7 @@ public class QrCompanionServer {
                 + "<h2>📺 الإعداد الأولي وتحميل تطبيق الهاتف</h2>"
                 + "<div class='dlCard'>"
                 + "<h3>📲 تطبيق الهاتف المستقل (Kikon Remote)</h3>"
-                + "<p style='font-size:14px;color:#CBD5E1;margin:4px 0 10px'>1) حمّل وثبّت التطبيق ثم 2) اضغط «ربط تلقائي» لفتح التطبيق مقترناً فوراً بدون كتابة أرقام:</p>"
+                + "<p style='font-size:14px;color:#CBD5E1;margin:4px 0 10px'>1) حمّل وثبّت التطبيق ثم 2) اضغط «ربط تلقائي» لفتح التطبيق مقترناً فوراً:</p>"
                 + "<a href='/download/phone.apk' style='text-decoration:none'><button class='ok' style='font-size:16px;padding:14px'>📥 1. تحميل تطبيق الهاتف من التلفاز</button></a>"
                 + "<div id='deepPairRow' style='display:none;margin-top:6px'>"
                 + "<a id='deepLinkBtn' href='#' style='text-decoration:none'><button style='font-size:16px;padding:14px'>⚡ 2. فتح وربط التطبيق تلقائياً الآن</button></a>"
@@ -556,12 +570,12 @@ public class QrCompanionServer {
                 + "<input id='pinIn' type='number' placeholder='أدخل رمز PIN الظاهر على التلفاز'>"
                 + "<button onclick='doPair()'>🔗 اقتران</button></div>"
                 + "<div id='appBox' style='display:none'>"
-                + "<div class='card'><h3>🔑 إعداد المفاتيح الأولي للتلفاز</h3>"
-                + "<input id='gKey' type='password' placeholder='الصق مفتاح Gemini هنا'>"
-                + "<input id='sKey' type='password' placeholder='الصق مفتاح Serper (اختياري)'>"
-                + "<input id='qKey' type='password' placeholder='الصق مفتاح Groq (اختياري)'>"
+                + "<div class='card'><h3>🔑 إضافة مفاتيح API (يدعم عدة مفاتيح)</h3>"
+                + "<input id='gKey' type='password' placeholder='أضف مفتاح Gemini (أو عدة مفاتيح مفصولة بفاصلة)'>"
+                + "<input id='sKey' type='password' placeholder='مفتاح Serper (اختياري)'>"
+                + "<input id='qKey' type='password' placeholder='أضف مفتاح Groq (اختياري)'>"
                 + "<input id='cityIn' type='text' placeholder='المدينة (مثلاً: Casablanca)'>"
-                + "<div class='row'><button class='ok' onclick='saveKeys()'>💾 حفظ المفاتيح</button><button onclick='testKeys()'>🔍 فحص الصلاحية</button></div>"
+                + "<div class='row'><button class='ok' onclick='saveKeys()'>➕ إضافة وحفظ</button><button onclick='testKeys()'>🔍 فحص الكل</button></div>"
                 + "<div id='keyResult' class='box'>⏳ جارٍ تحميل حالة المفاتيح...</div></div>"
                 + "<div class='card'><h3>✍️ إرسال نص للتلفاز</h3>"
                 + "<input id='cmdIn' type='text' oninput=\"syncType('cmd',this.value)\" placeholder='اكتب هنا...'>"
@@ -579,7 +593,7 @@ public class QrCompanionServer {
                 + "let tTimer=null;function syncType(tgt,val){clearTimeout(tTimer);tTimer=setTimeout(()=>fetch('/api/typing',{method:'POST',headers:{'X-Pair-Token':tok},body:'target='+tgt+'&text='+encodeURIComponent(val)}),120);}"
                 + "async function doPair(){let p=document.getElementById('pinIn').value;let r=await fetch('/api/pair',{method:'POST',body:'pin='+encodeURIComponent(p)});if(r.ok){tok=await r.text();localStorage.setItem('kikont_pair',tok);ui();msg('✅ تم الاقتران!');}else{msg('❌ رمز غير صحيح');}}"
                 + "async function sendCmd(){let c=document.getElementById('cmdIn').value;if(!c)return;let r=await fetch('/api/command',{method:'POST',headers:{'X-Pair-Token':tok},body:'cmd='+encodeURIComponent(c)});document.getElementById('cmdIn').value='';msg(await r.text());}"
-                + "async function saveKeys(){let b='gemini='+encodeURIComponent(gKey.value)+'&serper='+encodeURIComponent(sKey.value)+'&groq='+encodeURIComponent(qKey.value)+'&city='+encodeURIComponent(cityIn.value);let r=await fetch('/api/keys',{method:'POST',headers:{'X-Pair-Token':tok},body:b});let res=await r.text();document.getElementById('keyResult').innerText=res;gKey.value='';sKey.value='';qKey.value='';msg('✅ تم الحفظ على التلفاز!');}"
+                + "async function saveKeys(){let b='gemini='+encodeURIComponent(gKey.value)+'&serper='+encodeURIComponent(sKey.value)+'&groq='+encodeURIComponent(qKey.value)+'&city='+encodeURIComponent(cityIn.value);let r=await fetch('/api/keys',{method:'POST',headers:{'X-Pair-Token':tok},body:b});let res=await r.text();document.getElementById('keyResult').innerText=res;gKey.value='';sKey.value='';qKey.value='';msg('✅ تم الحفظ!');}"
                 + "async function testKeys(){document.getElementById('keyResult').innerText='⏳ جارٍ الفحص...';let r=await fetch('/api/test_keys',{method:'POST',headers:{'X-Pair-Token':tok}});document.getElementById('keyResult').innerText=await r.text();}"
                 + "</script></body></html>";
     }
