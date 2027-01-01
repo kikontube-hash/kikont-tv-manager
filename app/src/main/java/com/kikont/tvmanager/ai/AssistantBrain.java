@@ -35,20 +35,29 @@ public class AssistantBrain {
         }
     }
 
+    private static final List<JSONObject> sharedHistory = new ArrayList<>();
+    private static volatile BrainResponse lastResponse;
+
     private final Context ctx;
     private final KeyVault vault;
     private final GeminiClient gemini = new GeminiClient();
     private final GroqClient groq = new GroqClient();
     private final ImageSearchManager imageSearch = new ImageSearchManager();
-    private final List<JSONObject> history = new ArrayList<>();
 
     public AssistantBrain(Context ctx) {
         this.ctx = ctx.getApplicationContext();
         this.vault = new KeyVault(this.ctx);
     }
 
+    public static BrainResponse getLastResponse() {
+        return lastResponse;
+    }
+
     public void resetConversation() {
-        history.clear();
+        synchronized (sharedHistory) {
+            sharedHistory.clear();
+        }
+        lastResponse = null;
     }
 
     public BrainResponse processVoiceFile(File audioFile, String mimeType) {
@@ -64,41 +73,57 @@ public class AssistantBrain {
             }
         }
         if (transcript.trim().isEmpty()) {
-            return new BrainResponse("لم أستطع سماع الصوت بوضوح. جرب التحدث عبر ريموت الهاتف أو تأكد من الميكروفون.",
+            BrainResponse err = new BrainResponse("لم أستطع سماع الصوت بوضوح. جرب التحدث مرة أخرى.",
                     new ArrayList<>(), null, "");
+            lastResponse = err;
+            return err;
         }
         BrainResponse reply = processText(transcript, null, null);
-        return new BrainResponse("🎤 «" + transcript + "»\n\n" + reply.replyText,
+        BrainResponse combined = new BrainResponse("🎤 «" + transcript + "»\n\n" + reply.replyText,
                 reply.images, reply.generatedImage, reply.modelInfo);
+        lastResponse = combined;
+        return combined;
     }
 
     public BrainResponse processText(String userMessage, byte[] attachedImageBytes, String attachedMime) {
         if (!vault.hasGeminiKey() && !vault.hasGroqKey()) {
-            return new BrainResponse("يرجى إضافة مفتاح Gemini (أو Groq) أولاً من الإعدادات أو عبر الهاتف.",
+            BrainResponse err = new BrainResponse("يرجى إضافة مفتاح Gemini (أو Groq) أولاً من «⚙️ مفتاح API» أو من الهاتف.",
                     new ArrayList<>(), null, "");
+            lastResponse = err;
+            return err;
         }
 
         if (!vault.isContinuousChat()) {
-            history.clear();
+            synchronized (sharedHistory) {
+                sharedHistory.clear();
+            }
         }
 
         String systemPrompt = buildSystemPrompt();
         GeminiClient.Result res;
 
         if (attachedImageBytes != null && attachedImageBytes.length > 0) {
-            res = gemini.analyzeImage(vault.getGeminiKey(), attachedImageBytes, attachedMime, userMessage, history);
+            List<JSONObject> snapshot;
+            synchronized (sharedHistory) {
+                snapshot = new ArrayList<>(sharedHistory);
+            }
+            res = gemini.analyzeImage(vault.getGeminiKey(), attachedImageBytes, attachedMime, userMessage, snapshot);
             if (!res.success && vault.hasGroqKey()) {
                 res = groq.analyzeImage(vault.getGroqKey(), attachedImageBytes, attachedMime, userMessage);
             }
         } else {
             try {
-                JSONObject userTurn = new JSONObject()
-                        .put("role", "user")
-                        .put("parts", new JSONArray().put(new JSONObject().put("text", userMessage)));
-                history.add(userTurn);
-                while (history.size() > 14) history.remove(0);
+                List<JSONObject> snapshot;
+                synchronized (sharedHistory) {
+                    JSONObject userTurn = new JSONObject()
+                            .put("role", "user")
+                            .put("parts", new JSONArray().put(new JSONObject().put("text", userMessage)));
+                    sharedHistory.add(userTurn);
+                    while (sharedHistory.size() > 14) sharedHistory.remove(0);
+                    snapshot = new ArrayList<>(sharedHistory);
+                }
 
-                res = gemini.chat(vault.getGeminiKey(), history, systemPrompt);
+                res = gemini.chat(vault.getGeminiKey(), snapshot, systemPrompt);
                 if (!res.success && vault.hasGroqKey()) {
                     res = groq.chatFallback(vault.getGroqKey(), userMessage, systemPrompt);
                 }
@@ -108,19 +133,25 @@ public class AssistantBrain {
         }
 
         if (!res.success) {
-            return new BrainResponse("حدث خطأ أثناء الاتصال بالذكاء الاصطناعي:\n" + res.error,
+            BrainResponse err = new BrainResponse("حدث خطأ أثناء الاتصال بالذكاء الاصطناعي:\n" + res.error,
                     new ArrayList<>(), null, "");
+            lastResponse = err;
+            return err;
         }
 
         if (vault.isContinuousChat() && attachedImageBytes == null) {
-            try {
-                history.add(new JSONObject()
-                        .put("role", "model")
-                        .put("parts", new JSONArray().put(new JSONObject().put("text", res.text))));
-            } catch (Exception ignored) {}
+            synchronized (sharedHistory) {
+                try {
+                    sharedHistory.add(new JSONObject()
+                            .put("role", "model")
+                            .put("parts", new JSONArray().put(new JSONObject().put("text", res.text))));
+                } catch (Exception ignored) {}
+            }
         }
 
-        return parseAndExecuteCommands(res.text, res.modelUsed);
+        BrainResponse finalRes = parseAndExecuteCommands(res.text, res.modelUsed);
+        lastResponse = finalRes;
+        return finalRes;
     }
 
     private BrainResponse parseAndExecuteCommands(String rawText, String modelInfo) {
