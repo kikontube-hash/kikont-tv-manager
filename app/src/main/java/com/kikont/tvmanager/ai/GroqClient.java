@@ -2,6 +2,8 @@ package com.kikont.tvmanager.ai;
 
 import android.util.Base64;
 
+import com.kikont.tvmanager.security.KeyVault;
+
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -35,6 +37,40 @@ public class GroqClient {
             .readTimeout(60, TimeUnit.SECONDS)
             .writeTimeout(45, TimeUnit.SECONDS)
             .build();
+
+    public String transcribeAudioWithRotation(KeyVault vault, File audioFile, String mimeType) {
+        List<String> keys = vault.getGroqKeys();
+        for (int i = 0; i < keys.size(); i++) {
+            String out = transcribeAudio(vault.getGroqKey(), audioFile, mimeType);
+            if (!out.isEmpty()) return out;
+            if (keys.size() > 1) vault.rotateGroqKey();
+        }
+        return "";
+    }
+
+    public GeminiClient.Result analyzeImageWithRotation(KeyVault vault, byte[] img, String mime, String prompt) {
+        List<String> keys = vault.getGroqKeys();
+        if (keys.isEmpty()) return new GeminiClient.Result(false, "", null, "", "لا يوجد مفتاح Groq");
+        GeminiClient.Result last = null;
+        for (int i = 0; i < keys.size(); i++) {
+            last = analyzeImage(vault.getGroqKey(), img, mime, prompt);
+            if (last.success) return last;
+            if (keys.size() > 1) vault.rotateGroqKey();
+        }
+        return last;
+    }
+
+    public GeminiClient.Result chatFallbackWithRotation(KeyVault vault, String prompt, String sys) {
+        List<String> keys = vault.getGroqKeys();
+        if (keys.isEmpty()) return new GeminiClient.Result(false, "", null, "", "لا يوجد مفتاح Groq");
+        GeminiClient.Result last = null;
+        for (int i = 0; i < keys.size(); i++) {
+            last = chatFallback(vault.getGroqKey(), prompt, sys);
+            if (last.success) return last;
+            if (keys.size() > 1) vault.rotateGroqKey();
+        }
+        return last;
+    }
 
     public String transcribeAudio(String apiKey, File audioFile, String mimeType) {
         if (apiKey == null || apiKey.trim().isEmpty() || audioFile == null || !audioFile.exists()) {
@@ -160,11 +196,26 @@ public class GroqClient {
                     .get()
                     .build();
             try (Response resp = client.newCall(req).execute()) {
-                if (resp.isSuccessful()) return "يعمل بنجاح (يدعم الصور وWhisper)";
+                if (resp.isSuccessful()) return "يعمل بنجاح (صور + Whisper)";
                 return "فشل (HTTP " + resp.code() + ")";
             }
         } catch (Exception e) {
             return "خطأ: " + e.getMessage();
         }
+    }
+
+    public String testAllKeys(KeyVault vault) {
+        List<String> keys = vault.getGroqKeys();
+        if (keys.isEmpty()) return "غير مضبوط (اختياري)";
+        int active = vault.getActiveGroqIndex();
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < keys.size(); i++) {
+            String k = keys.get(i);
+            String mask = k.length() > 6 ? ("..." + k.substring(k.length() - 5)) : k;
+            String mark = (i == active) ? " [النشط]" : "";
+            sb.append("  • Groq ").append(i + 1).append(" (").append(mask).append(")").append(mark)
+                    .append(": ").append(testKey(k)).append("\n");
+        }
+        return sb.toString().trim();
     }
 }
