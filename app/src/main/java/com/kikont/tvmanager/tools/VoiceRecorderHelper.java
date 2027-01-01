@@ -16,9 +16,12 @@ import com.kikont.tvmanager.ai.GeminiClient;
 import com.kikont.tvmanager.security.KeyVault;
 
 import java.io.File;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
 public class VoiceRecorderHelper {
 
@@ -26,6 +29,7 @@ public class VoiceRecorderHelper {
     private final KeyVault vault;
     private final GeminiClient gemini = new GeminiClient();
     private final ExecutorService ttsExecutor = Executors.newSingleThreadExecutor();
+    private final ExecutorService prefetchExecutor = Executors.newSingleThreadExecutor();
 
     private MediaRecorder recorder;
     private File currentFile;
@@ -64,22 +68,128 @@ public class VoiceRecorderHelper {
         if (vault.hasGeminiKey()) {
             ttsExecutor.execute(() -> {
                 if (stopRequested) return;
-                GeminiClient.Result res = gemini.generateSpeech(vault.getGeminiKey(), clean);
-                if (!stopRequested && res.success && res.imageBytes != null && res.imageBytes.length > 44) {
-                    playPcmAudio(res.imageBytes, parseSampleRate(res.text));
-                } else if (!stopRequested && arabicTtsSupported && tts != null) {
-                    tts.speak(clean, TextToSpeech.QUEUE_FLUSH, null, "kikont_tts");
-                }
+                List<String> chunks = splitIntoSpeechChunks(clean, 340);
+                speakChunksSequentially(chunks);
             });
         } else if (arabicTtsSupported && tts != null) {
             tts.speak(clean, TextToSpeech.QUEUE_FLUSH, null, "kikont_tts");
         }
     }
 
+    private void speakChunksSequentially(List<String> chunks) {
+        if (chunks.isEmpty()) return;
+        AudioTrack track = null;
+        try {
+            Future<GeminiClient.Result> nextFuture = prefetchExecutor.submit(
+                    () -> gemini.generateSpeechWithRotation(vault, chunks.get(0)));
+
+            for (int i = 0; i < chunks.size() && !stopRequested; i++) {
+                GeminiClient.Result res = nextFuture.get();
+                if (i + 1 < chunks.size() && !stopRequested) {
+                    final String nextText = chunks.get(i + 1);
+                    nextFuture = prefetchExecutor.submit(
+                            () -> gemini.generateSpeechWithRotation(vault, nextText));
+                }
+
+                if (stopRequested) break;
+                if (!res.success || res.imageBytes == null || res.imageBytes.length <= 44) {
+                    if (arabicTtsSupported && tts != null) {
+                        tts.speak(chunks.get(i), TextToSpeech.QUEUE_ADD, null, "kikont_tts_" + i);
+                    }
+                    continue;
+                }
+
+                byte[] pcm = res.imageBytes;
+                int rate = parseSampleRate(res.text);
+                if (track == null) {
+                    track = createStreamTrack(rate);
+                    if (track == null) return;
+                    activeTrack = track;
+                    track.play();
+                }
+
+                int offset = (pcm[0] == 'R' && pcm[1] == 'I' && pcm[2] == 'F' && pcm[3] == 'F') ? 44 : 0;
+                int pos = offset;
+                while (pos < pcm.length && !stopRequested) {
+                    int len = Math.min(4096, pcm.length - pos);
+                    track.write(pcm, pos, len);
+                    pos += len;
+                }
+            }
+
+            if (track != null) {
+                if (!stopRequested && track.getPlayState() == AudioTrack.PLAYSTATE_PLAYING) {
+                    track.stop();
+                }
+                track.release();
+            }
+        } catch (Exception ignored) {
+            if (track != null) {
+                try { track.release(); } catch (Exception ignored2) {}
+            }
+        } finally {
+            activeTrack = null;
+        }
+    }
+
+    private AudioTrack createStreamTrack(int sampleRate) {
+        try {
+            int minBuf = AudioTrack.getMinBufferSize(
+                    sampleRate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT);
+            if (minBuf <= 0) minBuf = 8192;
+            AudioTrack track = new AudioTrack.Builder()
+                    .setAudioAttributes(new AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                            .build())
+                    .setAudioFormat(new AudioFormat.Builder()
+                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                            .setSampleRate(sampleRate)
+                            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                            .build())
+                    .setTransferMode(AudioTrack.MODE_STREAM)
+                    .setBufferSizeInBytes(Math.max(minBuf, 16384))
+                    .build();
+            if (track.getState() != AudioTrack.STATE_INITIALIZED) {
+                track.release();
+                return null;
+            }
+            return track;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    public static List<String> splitIntoSpeechChunks(String text, int maxChunkLen) {
+        List<String> out = new ArrayList<>();
+        String remaining = text.trim();
+        while (!remaining.isEmpty()) {
+            if (remaining.length() <= maxChunkLen) {
+                out.add(remaining);
+                break;
+            }
+            int cut = -1;
+            String searchZone = remaining.substring(0, maxChunkLen);
+            for (char sep : new char[]{'\n', '.', '؟', '!', '،'}) {
+                int idx = searchZone.lastIndexOf(sep);
+                if (idx > maxChunkLen / 3 && idx > cut) {
+                    cut = idx + 1;
+                }
+            }
+            if (cut <= 0) {
+                int sp = searchZone.lastIndexOf(' ');
+                cut = sp > 0 ? sp : maxChunkLen;
+            }
+            out.add(remaining.substring(0, cut).trim());
+            remaining = remaining.substring(cut).trim();
+        }
+        return out;
+    }
+
     private String cleanForSpeech(String raw) {
         String clean = raw.replaceAll("🎤 «.*?»", "").trim();
-        clean = clean.replaceAll("[📺🎤🔊📱▶️⏱️🌤️🧠🎨🧹🩺🚀📦📥•✅❌⚠️]", " ").trim();
-        if (clean.length() > 450) clean = clean.substring(0, 450);
+        clean = clean.replaceAll("[📺🎤🔊📱▶️⏱️🌤️🧠🎨🧹🩺🚀📦📥•✅❌⚠️📖🎬🌙⏰]", " ").trim();
+        if (clean.length() > 4500) clean = clean.substring(0, 4500);
         return clean;
     }
 
@@ -92,55 +202,6 @@ public class VoiceRecorderHelper {
             }
         } catch (Exception ignored) {}
         return 24000;
-    }
-
-    private void playPcmAudio(byte[] pcm, int sampleRate) {
-        if (pcm == null || pcm.length <= 44) return;
-        AudioTrack track = null;
-        try {
-            int offset = (pcm[0] == 'R' && pcm[1] == 'I' && pcm[2] == 'F' && pcm[3] == 'F') ? 44 : 0;
-            int minBuf = AudioTrack.getMinBufferSize(
-                    sampleRate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT);
-            if (minBuf <= 0) minBuf = 8192;
-
-            track = new AudioTrack.Builder()
-                    .setAudioAttributes(new AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_MEDIA)
-                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                            .build())
-                    .setAudioFormat(new AudioFormat.Builder()
-                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                            .setSampleRate(sampleRate)
-                            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                            .build())
-                    .setTransferMode(AudioTrack.MODE_STREAM)
-                    .setBufferSizeInBytes(Math.max(minBuf, 8192))
-                    .build();
-
-            if (track.getState() != AudioTrack.STATE_INITIALIZED) {
-                track.release();
-                return;
-            }
-
-            activeTrack = track;
-            track.play();
-            int pos = offset;
-            while (pos < pcm.length && !stopRequested) {
-                int len = Math.min(4096, pcm.length - pos);
-                track.write(pcm, pos, len);
-                pos += len;
-            }
-            if (track.getPlayState() == AudioTrack.PLAYSTATE_PLAYING) {
-                track.stop();
-            }
-            track.release();
-        } catch (Exception ignored) {
-            if (track != null) {
-                try { track.release(); } catch (Exception ignored2) {}
-            }
-        } finally {
-            activeTrack = null;
-        }
     }
 
     public void stopSpeaking() {
