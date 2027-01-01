@@ -65,7 +65,7 @@ public class VoiceRecorderHelper {
             ttsExecutor.execute(() -> {
                 if (stopRequested) return;
                 GeminiClient.Result res = gemini.generateSpeech(vault.getGeminiKey(), clean);
-                if (!stopRequested && res.success && res.imageBytes != null && res.imageBytes.length > 0) {
+                if (!stopRequested && res.success && res.imageBytes != null && res.imageBytes.length > 44) {
                     playPcmAudio(res.imageBytes, parseSampleRate(res.text));
                 } else if (!stopRequested && arabicTtsSupported && tts != null) {
                     tts.speak(clean, TextToSpeech.QUEUE_FLUSH, null, "kikont_tts");
@@ -95,11 +95,15 @@ public class VoiceRecorderHelper {
     }
 
     private void playPcmAudio(byte[] pcm, int sampleRate) {
+        if (pcm == null || pcm.length <= 44) return;
+        AudioTrack track = null;
         try {
-            int offset = (pcm.length > 44 && pcm[0] == 'R' && pcm[1] == 'I' && pcm[2] == 'F' && pcm[3] == 'F') ? 44 : 0;
+            int offset = (pcm[0] == 'R' && pcm[1] == 'I' && pcm[2] == 'F' && pcm[3] == 'F') ? 44 : 0;
             int minBuf = AudioTrack.getMinBufferSize(
                     sampleRate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT);
-            AudioTrack track = new AudioTrack.Builder()
+            if (minBuf <= 0) minBuf = 8192;
+
+            track = new AudioTrack.Builder()
                     .setAudioAttributes(new AudioAttributes.Builder()
                             .setUsage(AudioAttributes.USAGE_MEDIA)
                             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
@@ -113,6 +117,11 @@ public class VoiceRecorderHelper {
                     .setBufferSizeInBytes(Math.max(minBuf, 8192))
                     .build();
 
+            if (track.getState() != AudioTrack.STATE_INITIALIZED) {
+                track.release();
+                return;
+            }
+
             activeTrack = track;
             track.play();
             int pos = offset;
@@ -121,10 +130,15 @@ public class VoiceRecorderHelper {
                 track.write(pcm, pos, len);
                 pos += len;
             }
-            track.stop();
+            if (track.getPlayState() == AudioTrack.PLAYSTATE_PLAYING) {
+                track.stop();
+            }
             track.release();
-        } catch (Exception ignored) {}
-        finally {
+        } catch (Exception ignored) {
+            if (track != null) {
+                try { track.release(); } catch (Exception ignored2) {}
+            }
+        } finally {
             activeTrack = null;
         }
     }
@@ -133,7 +147,14 @@ public class VoiceRecorderHelper {
         stopRequested = true;
         AudioTrack t = activeTrack;
         if (t != null) {
-            try { t.pause(); t.flush(); t.stop(); t.release(); } catch (Exception ignored) {}
+            try {
+                if (t.getPlayState() == AudioTrack.PLAYSTATE_PLAYING) {
+                    t.pause();
+                    t.flush();
+                    t.stop();
+                }
+                t.release();
+            } catch (Exception ignored) {}
             activeTrack = null;
         }
         if (tts != null) {
