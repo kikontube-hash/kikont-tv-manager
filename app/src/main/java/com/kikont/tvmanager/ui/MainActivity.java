@@ -21,16 +21,12 @@ import android.graphics.RectF;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.StateListDrawable;
-import android.media.AudioManager;
-import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
-import android.provider.Settings;
 import android.util.TypedValue;
 import android.view.Gravity;
-import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
@@ -41,6 +37,7 @@ import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.TextClock;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -53,17 +50,12 @@ import com.kikont.tvmanager.ai.AssistantBrain;
 import com.kikont.tvmanager.search.ImageSearchManager;
 import com.kikont.tvmanager.security.KeyVault;
 import com.kikont.tvmanager.security.QrCompanionServer;
-import com.kikont.tvmanager.tools.BoxDoctorTool;
 import com.kikont.tvmanager.tools.TvBoxTools;
 import com.kikont.tvmanager.tools.VoiceRecorderHelper;
-import com.kikont.tvmanager.tv.RemoteAccessibilityService;
-import com.kikont.tvmanager.tv.TvOverlayService;
 import com.kikont.tvmanager.tv.TvRemoteNavigator;
 import com.kikont.tvmanager.tv.TvUiHelper;
 
-import java.io.ByteArrayOutputStream;
 import java.io.File;
-import java.io.InputStream;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -89,7 +81,7 @@ public class MainActivity extends AppCompatActivity {
     private View micOrbGlow;
     private FrameLayout micOrbCircle;
     private ObjectAnimator orbPulse;
-    private Button ttsBtn, accBtn;
+    private Button ttsBtn;
     private TextView qrDetailsText;
 
     private final BroadcastReceiver remoteReceiver = new BroadcastReceiver() {
@@ -105,15 +97,21 @@ public class MainActivity extends AppCompatActivity {
             } else if (QrCompanionServer.ACTION_PHONE_VOICE_DONE.equals(action)) {
                 AssistantBrain.BrainResponse last = AssistantBrain.getLastResponse();
                 if (last != null) {
-                    appendBotBubble(last.replyText, last.images, last.generatedImage);
+                    appendBotBubble(last.replyText, last.images);
                     if (vault.isTtsEnabled()) voice.speak(last.replyText);
                 } else {
                     String reply = intent.getStringExtra(QrCompanionServer.EXTRA_COMMAND_TEXT);
                     if (reply != null && !reply.trim().isEmpty()) {
-                        appendBotBubble(reply, null, null);
+                        appendBotBubble(reply, null);
                         if (vault.isTtsEnabled()) voice.speak(reply);
                     }
                 }
+            } else if (AssistantBrain.ACTION_SMART_REMINDER.equals(action)) {
+                String note = intent.getStringExtra(AssistantBrain.EXTRA_REMINDER_NOTE);
+                String msg = "⏰ تذكير الآن: " + (note == null ? "حان الموعد!" : note);
+                appendBotBubble(msg, null);
+                Toast.makeText(MainActivity.this, msg, Toast.LENGTH_LONG).show();
+                if (vault.isTtsEnabled()) voice.speak(msg);
             } else if (QrCompanionServer.ACTION_LIVE_TYPING.equals(action)) {
                 String tgt = intent.getStringExtra(QrCompanionServer.EXTRA_TYPING_TARGET);
                 String txt = intent.getStringExtra(QrCompanionServer.EXTRA_TYPING_TEXT);
@@ -123,7 +121,7 @@ public class MainActivity extends AppCompatActivity {
                 }
             } else if (QrCompanionServer.ACTION_KEYS_UPDATED.equals(action)) {
                 String summary = intent.getStringExtra(QrCompanionServer.EXTRA_STATUS_TEXT);
-                if (summary != null) appendBotBubble(summary, null, null);
+                if (summary != null) appendBotBubble(summary, null);
             } else if (QrCompanionServer.ACTION_FILE_RECEIVED.equals(action)) {
                 String path = intent.getStringExtra(QrCompanionServer.EXTRA_FILE_PATH);
                 String name = intent.getStringExtra(QrCompanionServer.EXTRA_FILE_NAME);
@@ -138,11 +136,6 @@ public class MainActivity extends AppCompatActivity {
     private final ActivityResultLauncher<String> micPermissionLauncher =
             registerForActivityResult(new ActivityResultContracts.RequestPermission(), granted -> {
                 Toast.makeText(this, granted ? "تم تفعيل الميكروفون ✓" : "يمكنك التحدث من تطبيق الهاتف عبر QR", Toast.LENGTH_SHORT).show();
-            });
-
-    private final ActivityResultLauncher<String[]> imagePickerLauncher =
-            registerForActivityResult(new ActivityResultContracts.OpenDocument(), uri -> {
-                if (uri != null) handlePickedImage(uri);
             });
 
     @Override
@@ -167,6 +160,7 @@ public class MainActivity extends AppCompatActivity {
                 new int[]{Color.parseColor("#0B1020"), Color.parseColor("#111936"), Color.parseColor("#090D1A")});
         root.setBackground(bgGrad);
 
+        // الشريط العلوي البسيط والنظيف
         LinearLayout topBar = new LinearLayout(this);
         topBar.setOrientation(LinearLayout.HORIZONTAL);
         topBar.setGravity(Gravity.CENTER_VERTICAL);
@@ -174,13 +168,9 @@ public class MainActivity extends AppCompatActivity {
 
         LinearLayout miniActions = new LinearLayout(this);
         miniActions.setOrientation(LinearLayout.HORIZONTAL);
-        Button popupBtn = makePillButton("🪟 نافذة منبثقة", "#172036");
-        popupBtn.setOnClickListener(v -> TvOverlayService.togglePopup(this));
-        miniActions.addView(popupBtn);
-
-        Button imgBtn = makePillButton("🖼️ تحليل صورة", "#172036");
-        imgBtn.setOnClickListener(v -> imagePickerLauncher.launch(new String[]{"image/*"}));
-        miniActions.addView(imgBtn);
+        Button stopAudioBtn = makePillButton("🔇 إيقاف الصوت", "#7F1D1D");
+        stopAudioBtn.setOnClickListener(v -> voice.stopSpeaking());
+        miniActions.addView(stopAudioBtn);
 
         Button diagBtn = makePillButton("🔍 تشخيص", "#172036");
         diagBtn.setOnClickListener(v -> startActivity(new Intent(this, DiagnosticsActivity.class)));
@@ -194,6 +184,7 @@ public class MainActivity extends AppCompatActivity {
         topBar.addView(title);
         root.addView(topBar);
 
+        // الوسط: يسار QR | وسط الميكروفون المضيء | يمين المحادثة
         LinearLayout heroRow = new LinearLayout(this);
         heroRow.setOrientation(LinearLayout.HORIZONTAL);
         heroRow.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
@@ -263,22 +254,27 @@ public class MainActivity extends AppCompatActivity {
         root.addView(heroRow, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
+        // صف 1: أزرار الصديق الذكي + التحكم بالصوت
         HorizontalScrollView hsv1 = makeButtonScroller();
         LinearLayout row1 = new LinearLayout(this);
         row1.setOrientation(LinearLayout.HORIZONTAL);
         row1.setGravity(Gravity.CENTER);
 
-        Button playBtn = makePillButton("⏯️ تشغيل/إيقاف", "#161F36");
-        playBtn.setOnClickListener(v -> sendMediaKey(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE));
-        row1.addView(playBtn);
+        Button storyBtn = makePillButton("📖 قصة / حكاية", "#161F36");
+        storyBtn.setOnClickListener(v -> sendTextCommand("احكي ليا قصة مشوقة وجميلة بالدارجة المغربية"));
+        row1.addView(storyBtn);
 
-        Button rewBtn = makePillButton("⏪ إرجاع", "#161F36");
-        rewBtn.setOnClickListener(v -> sendMediaKey(KeyEvent.KEYCODE_MEDIA_REWIND));
-        row1.addView(rewBtn);
+        Button quizBtn = makePillButton("🧠 مسابقة وألغاز", "#161F36");
+        quizBtn.setOnClickListener(v -> sendTextCommand("لعب معايا مسابقة أسئلة ثقافية وحزازير ممتعة"));
+        row1.addView(quizBtn);
 
-        Button fwdBtn = makePillButton("⏩ تقديم", "#161F36");
-        fwdBtn.setOnClickListener(v -> sendMediaKey(KeyEvent.KEYCODE_MEDIA_FAST_FORWARD));
-        row1.addView(fwdBtn);
+        Button watchBtn = makePillButton("🎬 اقتراح مشاهدة", "#161F36");
+        watchBtn.setOnClickListener(v -> sendTextCommand("اقترح ليا 3 أفلام أو وثائقيات زوينة نتفرج فيها اليوم"));
+        row1.addView(watchBtn);
+
+        Button relaxBtn = makePillButton("🌙 استراحة", "#161F36");
+        relaxBtn.setOnClickListener(v -> showRelaxModeDialog());
+        row1.addView(relaxBtn);
 
         Button volDownBtn = makePillButton("🔉 خفض", "#161F36");
         volDownBtn.setOnClickListener(v -> TvRemoteNavigator.adjustTvVolume(this, "VOL_DOWN"));
@@ -292,67 +288,65 @@ public class MainActivity extends AppCompatActivity {
         muteBtn.setOnClickListener(v -> TvRemoteNavigator.adjustTvVolume(this, "MUTE"));
         row1.addView(muteBtn);
 
-        Button toolsBtn = makePillButton("🔌 المداخل / الأدوات", "#161F36");
-        toolsBtn.setOnClickListener(v -> startActivity(new Intent(this, TvToolsActivity.class)));
-        row1.addView(toolsBtn);
-
         hsv1.addView(row1);
         root.addView(hsv1);
 
+        // صف 2: الأدوات المفيدة فقط
         HorizontalScrollView hsv2 = makeButtonScroller();
         LinearLayout row2 = new LinearLayout(this);
         row2.setOrientation(LinearLayout.HORIZONTAL);
         row2.setGravity(Gravity.CENTER);
 
-        Button devBtn = makePillButton("ℹ️ الجهاز", "#161F36");
-        devBtn.setOnClickListener(v -> {
-            String rep = BoxDoctorTool.getDeviceHealthReport(this);
-            appendBotBubble(rep, null, null);
+        Button ramBtn = makePillButton("🧹 تسريع الرام", "#161F36");
+        ramBtn.setOnClickListener(v -> {
+            String rep = TvBoxTools.boostBoxRam(this);
+            appendBotBubble(rep, null);
             if (vault.isTtsEnabled()) voice.speak(rep);
         });
-        row2.addView(devBtn);
+        row2.addView(ramBtn);
 
-        Button netBtn = makePillButton("📶 الشبكة", "#161F36");
+        Button netBtn = makePillButton("📶 سرعة الإنترنت", "#161F36");
         netBtn.setOnClickListener(v -> {
-            appendBotBubble("⏳ جارٍ فحص الشبكة وسرعة الإنترنت...", null, null);
+            appendBotBubble("⏳ جارٍ فحص سرعة الإنترنت...", null);
             executor.execute(() -> {
                 String spd = TvBoxTools.testInternetSpeed();
                 mainHandler.post(() -> {
-                    appendBotBubble(spd, null, null);
+                    appendBotBubble(spd, null);
                     if (vault.isTtsEnabled()) voice.speak(spd);
                 });
             });
         });
         row2.addView(netBtn);
 
-        Button delAppBtn = makePillButton("🗑️ حذف تطبيق", "#161F36");
-        delAppBtn.setOnClickListener(v -> startActivity(new Intent(this, TvToolsActivity.class)));
-        row2.addView(delAppBtn);
-
-        accBtn = makePillButton("⚠️ فعّل التحكم الكامل", "#161F36");
-        accBtn.setOnClickListener(v -> {
-            try {
-                startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
-            } catch (Exception e) {
-                startActivity(new Intent(this, SettingsActivity.class));
-            }
-        });
-        row2.addView(accBtn);
+        Button appsBtn = makePillButton("📦 التطبيقات والملفات", "#161F36");
+        appsBtn.setOnClickListener(v -> startActivity(new Intent(this, TvToolsActivity.class)));
+        row2.addView(appsBtn);
 
         ttsBtn = makePillButton("🔊 النطق: نعم", "#161F36");
         ttsBtn.setOnClickListener(v -> {
             vault.setTtsEnabled(!vault.isTtsEnabled());
+            if (!vault.isTtsEnabled()) voice.stopSpeaking();
             refreshDynamicButtons();
         });
         row2.addView(ttsBtn);
 
-        Button apiBtn = makePillButton("⚙️ مفتاح API", "#161F36");
+        Button apiBtn = makePillButton("🔑 المفاتيح (API)", "#161F36");
         apiBtn.setOnClickListener(v -> startActivity(new Intent(this, SettingsActivity.class)));
         row2.addView(apiBtn);
+
+        Button newChatBtn = makePillButton("🗑️ محادثة جديدة", "#161F36");
+        newChatBtn.setOnClickListener(v -> {
+            voice.stopSpeaking();
+            brain.resetConversation();
+            chatContainer.removeAllViews();
+            appendBotBubble("بدينا صفحة جديدة! أنا هنا باش ندوزو وقت زوين أولا نعاونك فالتلفاز.", null);
+        });
+        row2.addView(newChatBtn);
 
         hsv2.addView(row2);
         root.addView(hsv2);
 
+        // الشريط السفلي للكتابة والإرسال
         LinearLayout inputBar = new LinearLayout(this);
         inputBar.setOrientation(LinearLayout.HORIZONTAL);
         inputBar.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
@@ -394,8 +388,47 @@ public class MainActivity extends AppCompatActivity {
         root.addView(inputBar);
 
         setContentView(root);
-        appendBotBubble("أهلاً بك! اضغط على الميكروفون المضيء أو امسح رمز QR من هاتفك للتحكم.", null, null);
+        appendBotBubble("مرحباً! أنا صديقك الذكي «كيكو». اضغط على الميكروفون أو جرّب أزرار القصص والمسابقات، وامسح QR من هاتفك!", null);
         micOrbWrapper.requestFocus();
+    }
+
+    private void showRelaxModeDialog() {
+        Dialog dlg = new Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen);
+        dlg.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        LinearLayout wrap = new LinearLayout(this);
+        wrap.setOrientation(LinearLayout.VERTICAL);
+        wrap.setGravity(Gravity.CENTER);
+        wrap.setBackgroundColor(Color.parseColor("#050814"));
+        wrap.setPadding(40, 40, 40, 40);
+
+        TextClock clock = new TextClock(this);
+        clock.setFormat12Hour("HH:mm");
+        clock.setFormat24Hour("HH:mm");
+        clock.setTextColor(Color.parseColor("#E2E8F0"));
+        clock.setTextSize(TypedValue.COMPLEX_UNIT_SP, 72);
+        clock.setGravity(Gravity.CENTER);
+        wrap.addView(clock);
+
+        TextView weatherTv = new TextView(this);
+        weatherTv.setText("🌙 وضع الاستراحة الهادئ — جارٍ جلب الطقس...");
+        weatherTv.setTextColor(Color.parseColor("#94A3B8"));
+        weatherTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
+        weatherTv.setGravity(Gravity.CENTER);
+        weatherTv.setPadding(0, 20, 0, 20);
+        wrap.addView(weatherTv);
+
+        Button exitBtn = makePillButton("اضغط رجوع أو OK للعودة", "#161F36");
+        exitBtn.setOnClickListener(v -> dlg.dismiss());
+        wrap.addView(exitBtn);
+
+        executor.execute(() -> {
+            String w = TvBoxTools.getWeather(vault.getCity());
+            mainHandler.post(() -> weatherTv.setText(w));
+        });
+
+        dlg.setContentView(wrap);
+        dlg.show();
+        exitBtn.requestFocus();
     }
 
     private HorizontalScrollView makeButtonScroller() {
@@ -478,20 +511,9 @@ public class MainActivity extends AppCompatActivity {
         micOrbWrapper.setScaleY(1.0f);
     }
 
-    private void sendMediaKey(int keyCode) {
-        try {
-            AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
-            am.dispatchMediaKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, keyCode));
-            am.dispatchMediaKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, keyCode));
-        } catch (Exception ignored) {}
-    }
-
     private void refreshDynamicButtons() {
         if (ttsBtn != null) {
             ttsBtn.setText(vault.isTtsEnabled() ? "🔊 النطق: نعم" : "🔇 النطق: لا");
-        }
-        if (accBtn != null) {
-            accBtn.setText(RemoteAccessibilityService.isServiceEnabled() ? "✅ التحكم مفعّل" : "⚠️ فعّل التحكم الكامل");
         }
         if (qrDetailsText != null) {
             qrDetailsText.setText("امسح لربط الهاتف\n" + qrServer.getServerUrl() + "\nالرمز: " + qrServer.getPinCode());
@@ -518,7 +540,7 @@ public class MainActivity extends AppCompatActivity {
         executor.execute(() -> {
             AssistantBrain.BrainResponse res = brain.processText(text, null, null);
             mainHandler.post(() -> {
-                appendBotBubble(res.replyText, res.images, res.generatedImage);
+                appendBotBubble(res.replyText, res.images);
                 if (vault.isTtsEnabled()) voice.speak(res.replyText);
             });
         });
@@ -545,47 +567,10 @@ public class MainActivity extends AppCompatActivity {
                 //noinspection ResultOfMethodCallIgnored
                 audioFile.delete();
                 mainHandler.post(() -> {
-                    appendBotBubble(res.replyText, res.images, res.generatedImage);
+                    appendBotBubble(res.replyText, res.images);
                     if (vault.isTtsEnabled()) voice.speak(res.replyText);
                 });
             });
-        }
-    }
-
-    private void handlePickedImage(Uri uri) {
-        appendUserBubble("🖼️ جارٍ تحليل الصورة...");
-        executor.execute(() -> {
-            byte[] imgBytes = readScaledImageBytes(uri);
-            if (imgBytes == null) {
-                mainHandler.post(() -> appendBotBubble("تعذر فتح الصورة.", null, null));
-                return;
-            }
-            AssistantBrain.BrainResponse res = brain.processText(
-                    "حلّل هذه الصورة واشرح تفاصيلها بالعربية.", imgBytes, "image/jpeg");
-            mainHandler.post(() -> appendBotBubble(res.replyText, null, null));
-        });
-    }
-
-    private byte[] readScaledImageBytes(Uri uri) {
-        try (InputStream is = getContentResolver().openInputStream(uri)) {
-            if (is == null) return null;
-            Bitmap orig = BitmapFactory.decodeStream(is);
-            if (orig == null) return null;
-            int maxDim = 1280;
-            int w = orig.getWidth();
-            int h = orig.getHeight();
-            if (w > maxDim || h > maxDim) {
-                float scale = Math.min((float) maxDim / w, (float) maxDim / h);
-                Bitmap scaled = Bitmap.createScaledBitmap(orig, (int) (w * scale), (int) (h * scale), true);
-                orig.recycle();
-                orig = scaled;
-            }
-            ByteArrayOutputStream baos = new ByteArrayOutputStream();
-            orig.compress(Bitmap.CompressFormat.JPEG, 85, baos);
-            orig.recycle();
-            return baos.toByteArray();
-        } catch (Exception e) {
-            return null;
         }
     }
 
@@ -598,26 +583,13 @@ public class MainActivity extends AppCompatActivity {
         chatScroll.post(() -> chatScroll.fullScroll(View.FOCUS_DOWN));
     }
 
-    private void appendBotBubble(String text, List<ImageSearchManager.ImageItem> imgs, byte[] genImg) {
+    private void appendBotBubble(String text, List<ImageSearchManager.ImageItem> imgs) {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setGravity(Gravity.START);
         TextView tv = makeBubble(text, false);
         tv.setOnClickListener(v -> voice.speak(text));
         box.addView(tv);
-
-        if (genImg != null && genImg.length > 0) {
-            Bitmap bmp = BitmapFactory.decodeByteArray(genImg, 0, genImg.length);
-            if (bmp != null) {
-                ImageView iv = new ImageView(this);
-                iv.setImageBitmap(bmp);
-                iv.setAdjustViewBounds(true);
-                iv.setMaxHeight(260);
-                TvUiHelper.applyTvFocusStyle(iv, "#1E293B", "#334155", "#FACC15", 14f);
-                iv.setOnClickListener(v -> showZoomDialog(bmp, "صورة مولدة بالذكاء الاصطناعي"));
-                box.addView(iv);
-            }
-        }
 
         if (imgs != null && !imgs.isEmpty()) {
             LinearLayout strip = new LinearLayout(this);
@@ -714,6 +686,7 @@ public class MainActivity extends AppCompatActivity {
         IntentFilter filter = new IntentFilter();
         filter.addAction(QrCompanionServer.ACTION_REMOTE_COMMAND);
         filter.addAction(QrCompanionServer.ACTION_PHONE_VOICE_DONE);
+        filter.addAction(AssistantBrain.ACTION_SMART_REMINDER);
         filter.addAction(QrCompanionServer.ACTION_FILE_RECEIVED);
         filter.addAction(QrCompanionServer.ACTION_REMOTE_DPAD);
         filter.addAction(QrCompanionServer.ACTION_LIVE_TYPING);
