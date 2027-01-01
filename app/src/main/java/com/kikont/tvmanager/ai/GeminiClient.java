@@ -2,6 +2,8 @@ package com.kikont.tvmanager.ai;
 
 import android.util.Base64;
 
+import com.kikont.tvmanager.security.KeyVault;
+
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -63,6 +65,72 @@ public class GeminiClient {
             this.modelUsed = modelUsed;
             this.error = error;
         }
+    }
+
+    public Result chatWithRotation(KeyVault vault, List<JSONObject> contents, String systemInstruction) {
+        List<String> keys = vault.getGeminiKeys();
+        if (keys.isEmpty()) return new Result(false, "", null, "", "لا يوجد مفتاح Gemini محفوظ");
+        String lastErr = "";
+        for (int attempt = 0; attempt < keys.size(); attempt++) {
+            String key = vault.getGeminiKey();
+            Result res = chat(key, contents, systemInstruction);
+            if (res.success) return res;
+            lastErr = res.error;
+            if (keys.size() > 1) vault.rotateGeminiKey();
+        }
+        return new Result(false, "", null, "", "فشلت كل مفاتيح Gemini (" + keys.size() + "): " + lastErr);
+    }
+
+    public Result analyzeImageWithRotation(KeyVault vault, byte[] img, String mime, String prompt, List<JSONObject> history) {
+        List<String> keys = vault.getGeminiKeys();
+        if (keys.isEmpty()) return new Result(false, "", null, "", "لا يوجد مفتاح Gemini محفوظ");
+        String lastErr = "";
+        for (int attempt = 0; attempt < keys.size(); attempt++) {
+            Result res = analyzeImage(vault.getGeminiKey(), img, mime, prompt, history);
+            if (res.success) return res;
+            lastErr = res.error;
+            if (keys.size() > 1) vault.rotateGeminiKey();
+        }
+        return new Result(false, "", null, "", lastErr);
+    }
+
+    public Result transcribeAudioWithRotation(KeyVault vault, byte[] audioBytes, String mimeType) {
+        List<String> keys = vault.getGeminiKeys();
+        if (keys.isEmpty()) return new Result(false, "", null, "", "لا يوجد مفتاح Gemini محفوظ");
+        String lastErr = "";
+        for (int attempt = 0; attempt < keys.size(); attempt++) {
+            Result res = transcribeAudio(vault.getGeminiKey(), audioBytes, mimeType);
+            if (res.success) return res;
+            lastErr = res.error;
+            if (keys.size() > 1) vault.rotateGeminiKey();
+        }
+        return new Result(false, "", null, "", lastErr);
+    }
+
+    public Result generateSpeechWithRotation(KeyVault vault, String text) {
+        List<String> keys = vault.getGeminiKeys();
+        if (keys.isEmpty()) return new Result(false, "", null, "", "لا يوجد مفتاح Gemini");
+        String lastErr = "";
+        for (int attempt = 0; attempt < keys.size(); attempt++) {
+            Result res = generateSpeech(vault.getGeminiKey(), text);
+            if (res.success) return res;
+            lastErr = res.error;
+            if (keys.size() > 1) vault.rotateGeminiKey();
+        }
+        return new Result(false, "", null, "", lastErr);
+    }
+
+    public Result generateImageWithRotation(KeyVault vault, String prompt, byte[] refImage) {
+        List<String> keys = vault.getGeminiKeys();
+        if (keys.isEmpty()) return new Result(false, "", null, "", "لا يوجد مفتاح Gemini");
+        String lastErr = "";
+        for (int attempt = 0; attempt < keys.size(); attempt++) {
+            Result res = generateImage(vault.getGeminiKey(), prompt, refImage);
+            if (res.success) return res;
+            lastErr = res.error;
+            if (keys.size() > 1) vault.rotateGeminiKey();
+        }
+        return new Result(false, "", null, "", lastErr);
     }
 
     public Result chat(String apiKey, List<JSONObject> contents, String systemInstruction) {
@@ -220,25 +288,38 @@ public class GeminiClient {
                 lastError = res.error;
             }
             return new Result(false, "", null, "",
-                    "تعذر إنشاء الصورة (قد يتطلب النموذج حصة مدفوعة في Gemini): " + lastError);
+                    "تعذر إنشاء الصورة (قد يتطلب النموذج حصة مدفوعة): " + lastError);
         } catch (Exception e) {
             return new Result(false, "", null, "", e.getMessage());
         }
     }
 
     public String testKey(String apiKey) {
-        if (apiKey == null || apiKey.trim().isEmpty()) return "غير مضبوط (أضف مفتاح Gemini)";
+        if (apiKey == null || apiKey.trim().isEmpty()) return "غير مضبوط";
         try {
-            JSONArray parts = new JSONArray().put(new JSONObject().put("text", "قل: تم الاتصال"));
+            JSONArray parts = new JSONArray().put(new JSONObject().put("text", "قل: تم"));
             List<JSONObject> contents = Arrays.asList(new JSONObject().put("role", "user").put("parts", parts));
             Result res = callGenerateContent(apiKey.trim(), CHAT_MODELS.get(0), contents, null, false);
-            if (res.success) {
-                return "يعمل بنجاح (" + res.modelUsed + ")";
-            }
+            if (res.success) return "يعمل بنجاح (" + res.modelUsed + ")";
             return "فشل: " + res.error;
         } catch (Exception e) {
             return "خطأ: " + e.getMessage();
         }
+    }
+
+    public String testAllKeys(KeyVault vault) {
+        List<String> keys = vault.getGeminiKeys();
+        if (keys.isEmpty()) return "لا توجد مفاتيح Gemini محفوظة.";
+        int active = vault.getActiveGeminiIndex();
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < keys.size(); i++) {
+            String k = keys.get(i);
+            String mask = k.length() > 6 ? ("..." + k.substring(k.length() - 5)) : k;
+            String mark = (i == active) ? " [النشط]" : "";
+            sb.append("  • مفتاح ").append(i + 1).append(" (").append(mask).append(")").append(mark)
+                    .append(": ").append(testKey(k)).append("\n");
+        }
+        return sb.toString().trim();
     }
 
     private Result callGenerateContent(String apiKey, String model, List<JSONObject> contents,
@@ -285,14 +366,10 @@ public class GeminiClient {
                 if (respParts != null) {
                     for (int i = 0; i < respParts.length(); i++) {
                         JSONObject part = respParts.getJSONObject(i);
-                        if (part.has("text")) {
-                            textOut.append(part.getString("text"));
-                        }
+                        if (part.has("text")) textOut.append(part.getString("text"));
                         if (part.has("inlineData")) {
                             String b64 = part.getJSONObject("inlineData").optString("data", "");
-                            if (!b64.isEmpty()) {
-                                imgOut = Base64.decode(b64, Base64.DEFAULT);
-                            }
+                            if (!b64.isEmpty()) imgOut = Base64.decode(b64, Base64.DEFAULT);
                         }
                     }
                 }
@@ -310,6 +387,6 @@ public class GeminiClient {
                 return obj.getJSONObject("error").optString("message", jsonStr);
             }
         } catch (Exception ignored) {}
-        return jsonStr.length() > 160 ? jsonStr.substring(0, 160) : jsonStr;
+        return jsonStr.length() > 140 ? jsonStr.substring(0, 140) : jsonStr;
     }
 }
