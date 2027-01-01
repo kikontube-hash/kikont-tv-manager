@@ -374,7 +374,7 @@ public class QrCompanionServer {
             long len = cachedApk.length();
             String header = "HTTP/1.1 200 OK\r\n"
                     + "Content-Type: application/vnd.android.package-archive\r\n"
-                    + "Content-Disposition: attachment; filename=\"KikontRemote.apk\"\r\n"
+                    + "Content-Disposition: attachment; filename=\"KikonRemote.apk\"\r\n"
                     + "Content-Length: " + len + "\r\n"
                     + "Connection: close\r\n\r\n";
             out.write(header.getBytes(StandardCharsets.UTF_8));
@@ -527,6 +527,7 @@ public class QrCompanionServer {
     }
 
     private String buildHtmlPage(String activeToken) {
+        String tvIp = BoxDoctorTool.getLocalIpAddress();
         return "<!DOCTYPE html><html lang='ar' dir='rtl'><head><meta charset='UTF-8'>"
                 + "<meta name='viewport' content='width=device-width,initial-scale=1'>"
                 + "<title>Kikont TV Setup & Remote</title>"
@@ -542,10 +543,13 @@ public class QrCompanionServer {
                 + "</style></head><body>"
                 + "<h2>📺 الإعداد الأولي وتحميل تطبيق الهاتف</h2>"
                 + "<div class='dlCard'>"
-                + "<h3>📲 تطبيق الهاتف المستقل (Kikont Remote)</h3>"
-                + "<p style='font-size:14px;color:#CBD5E1;margin:4px 0 10px'>للتحدث مباشرة بضغطة واحدة وسماع صوت الرد والتحكم بالريموت بدون متصفح:</p>"
-                + "<a href='/download/phone.apk' style='text-decoration:none'><button class='ok' style='font-size:17px;padding:15px'>📥 تحميل تطبيق الهاتف مباشرة من التلفاز</button></a>"
-                + "</div>"
+                + "<h3>📲 تطبيق الهاتف المستقل (Kikon Remote)</h3>"
+                + "<p style='font-size:14px;color:#CBD5E1;margin:4px 0 10px'>1) حمّل وثبّت التطبيق ثم 2) اضغط «ربط تلقائي» لفتح التطبيق مقترناً فوراً بدون كتابة أرقام:</p>"
+                + "<a href='/download/phone.apk' style='text-decoration:none'><button class='ok' style='font-size:16px;padding:14px'>📥 1. تحميل تطبيق الهاتف من التلفاز</button></a>"
+                + "<div id='deepPairRow' style='display:none;margin-top:6px'>"
+                + "<a id='deepLinkBtn' href='#' style='text-decoration:none'><button style='font-size:16px;padding:14px'>⚡ 2. فتح وربط التطبيق تلقائياً الآن</button></a>"
+                + "<button onclick='copyPairCode()' style='background:#334155;color:#FFF'>📋 نسخ كود الربط السريع</button>"
+                + "</div></div>"
                 + "<div id='status'></div>"
                 + "<div id='pairBox' class='card' style='display:none'>"
                 + "<h3>🔐 اقتران الإعداد الأولي</h3>"
@@ -564,11 +568,12 @@ public class QrCompanionServer {
                 + "<button class='ok' onclick='sendCmd()'>🚀 إرسال</button></div>"
                 + "</div>"
                 + "<script>"
-                + "let tok='" + activeToken + "';"
+                + "let tok='" + activeToken + "',tvIp='" + tvIp + "';"
                 + "if(tok){localStorage.setItem('kikont_pair',tok);}"
                 + "else{tok=localStorage.getItem('kikont_pair')||'';}"
-                + "function ui(){document.getElementById('pairBox').style.display=tok?'none':'block';document.getElementById('appBox').style.display=tok?'block':'none';if(tok)loadStatus();}"
+                + "function ui(){document.getElementById('pairBox').style.display=tok?'none':'block';document.getElementById('appBox').style.display=tok?'block':'none';document.getElementById('deepPairRow').style.display=tok?'block':'none';if(tok){document.getElementById('deepLinkBtn').href='kikont://pair?ip='+tvIp+'&token='+tok;loadStatus();}}"
                 + "ui();"
+                + "function copyPairCode(){let c='kikont://pair?ip='+tvIp+'&token='+tok;if(navigator.clipboard){navigator.clipboard.writeText(c).then(()=>msg('✅ تم نسخ كود الربط!'));}else{msg(c);}}"
                 + "function msg(t){let s=document.getElementById('status');s.innerText=t;s.style.display='block';setTimeout(()=>s.style.display='none',4000);}"
                 + "async function loadStatus(){let r=await fetch('/api/status',{headers:{'X-Pair-Token':tok}});if(r.ok){document.getElementById('keyResult').innerText=await r.text();}}"
                 + "let tTimer=null;function syncType(tgt,val){clearTimeout(tTimer);tTimer=setTimeout(()=>fetch('/api/typing',{method:'POST',headers:{'X-Pair-Token':tok},body:'target='+tgt+'&text='+encodeURIComponent(val)}),120);}"
