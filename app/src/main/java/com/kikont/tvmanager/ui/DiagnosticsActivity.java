@@ -9,7 +9,6 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
-import android.provider.Settings;
 import android.util.TypedValue;
 import android.view.KeyEvent;
 import android.widget.Button;
@@ -73,7 +72,7 @@ public class DiagnosticsActivity extends AppCompatActivity {
         btnRow.setOrientation(LinearLayout.HORIZONTAL);
         btnRow.setPadding(0, 12, 0, 12);
 
-        Button runBtn = TvUiHelper.createTvButton(this, "▶️ تشغيل الفحص الشامل", "#22C55E", "#0F172A");
+        Button runBtn = TvUiHelper.createTvButton(this, "▶️ فحص الصندوق وكل المفاتيح", "#22C55E", "#0F172A");
         runBtn.setOnClickListener(v -> runDiagnostics(false));
         btnRow.addView(runBtn);
 
@@ -110,19 +109,16 @@ public class DiagnosticsActivity extends AppCompatActivity {
 
             StringBuilder sb = new StringBuilder();
             sb.append(BoxDoctorTool.getDeviceHealthReport(this)).append("\n\n");
-            sb.append("🔑 مفتاح Gemini: ").append(gemini.testKey(vault.getGeminiKey())).append("\n");
-            sb.append("⚡ مفتاح Groq: ").append(groq.testKey(vault.getGroqKey())).append("\n");
+            sb.append("🔑 مفاتيح Gemini:\n").append(gemini.testAllKeys(vault)).append("\n\n");
+            sb.append("⚡ مفاتيح Groq:\n").append(groq.testAllKeys(vault)).append("\n\n");
             if (includeSerper) {
                 sb.append("🖼️ مفتاح Serper: ").append(search.testSerperKey(vault.getSerperKey())).append("\n");
             } else {
-                sb.append("🖼️ مفتاح Serper: ").append(vault.hasSerperKey() ? "محفوظ (اضغط زر فحص Serper لاختباره)" : "غير مضبوط (اختياري)").append("\n");
+                sb.append("🖼️ مفتاح Serper: ").append(vault.hasSerperKey() ? "محفوظ ✓" : "غير مضبوط (اختياري)").append("\n");
             }
             sb.append("🎤 الميكروفون: ").append(voice.testMicrophone()).append("\n");
-            sb.append("🎮 خدمة زر الريموت (Accessibility): ")
-                    .append(RemoteAccessibilityService.isServiceEnabled() ? "مفعّلة ✓" : "غير مفعّلة")
-                    .append("\n");
-            sb.append("🪟 إذن النافذة المنبثقة (Overlay): ")
-                    .append(Settings.canDrawOverlays(this) ? "ممنوح ✓" : "غير ممنوح (تُستخدم النافذة البديلة تلقائياً)");
+            sb.append("🎮 التحكم الكامل (Accessibility): ")
+                    .append(RemoteAccessibilityService.isServiceEnabled() ? "مفعّل ✓" : "غير مفعّل");
 
             String result = sb.toString();
             mainHandler.post(() -> reportView.setText(result));
