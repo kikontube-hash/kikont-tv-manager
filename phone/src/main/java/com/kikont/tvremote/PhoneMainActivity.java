@@ -63,7 +63,7 @@ public class PhoneMainActivity extends AppCompatActivity {
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final ExecutorService executor = Executors.newCachedThreadPool();
     private final OkHttpClient http = new OkHttpClient.Builder()
-            .connectTimeout(10, TimeUnit.SECONDS)
+            .connectTimeout(8, TimeUnit.SECONDS)
             .readTimeout(75, TimeUnit.SECONDS)
             .writeTimeout(90, TimeUnit.SECONDS)
             .build();
@@ -74,6 +74,7 @@ public class PhoneMainActivity extends AppCompatActivity {
     private MediaPlayer mediaPlayer;
     private boolean voiceReplyEnabled = true;
     private String lastReplyText = "";
+    private volatile boolean isReconnecting = false;
 
     private LinearLayout pairCard, controlContainer;
     private EditText ipEdit, pinEdit, cmdEdit, gEdit, sEdit, qEdit, cityEdit;
@@ -110,27 +111,26 @@ public class PhoneMainActivity extends AppCompatActivity {
         root.setPadding(24, 24, 24, 28);
 
         TextView title = new TextView(this);
-        title.setText("📱 Kikont Remote — التحكم بالصوت والريموت");
+        title.setText("📱 Kikon Remote — التحكم بالصوت والريموت");
         title.setTextColor(Color.parseColor("#38BDF8"));
         title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
         root.addView(title);
 
-        // بطاقة الاقتران لمرة واحدة
         pairCard = makeCard();
         pairStatus = new TextView(this);
         pairStatus.setTextColor(Color.parseColor("#FACC15"));
-        pairStatus.setText("⏳ جارٍ البحث عن التلفاز في الشبكة...");
+        pairStatus.setText("⏳ جارٍ البحث عن التلفاز في الشبكة...\n💡 تجد رمز PIN في يسار الشاشة الرئيسية للتلفاز.");
         pairCard.addView(pairStatus);
 
         Button scanBtn = makeBtn("🔍 إعادة البحث عن التلفاز", "#38BDF8", "#0F172A");
-        scanBtn.setOnClickListener(v -> discoverTvOnWifi());
+        scanBtn.setOnClickListener(v -> discoverTvOnWifi(false));
         pairCard.addView(scanBtn);
 
         ipEdit = makeInput("عنوان IP التلفاز (يُملأ تلقائياً)");
         ipEdit.setText(prefs.getString("tv_ip", ""));
         pairCard.addView(ipEdit);
 
-        pinEdit = makeInput("أدخل رمز PIN الظاهر على التلفاز (4 أرقام - مرة واحدة)");
+        pinEdit = makeInput("أدخل رمز PIN الظاهر على يسار التلفاز (مرة واحدة فقط)");
         pinEdit.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
         pairCard.addView(pinEdit);
 
@@ -139,11 +139,9 @@ public class PhoneMainActivity extends AppCompatActivity {
         pairCard.addView(pairBtn);
         root.addView(pairCard);
 
-        // لوحة التحكم الكاملة
         controlContainer = new LinearLayout(this);
         controlContainer.setOrientation(LinearLayout.VERTICAL);
 
-        // 1) الميكروفون المضيء + الرد الصوتي
         LinearLayout micCard = makeCard();
         bigMicBtn = new Button(this);
         bigMicBtn.setText("🎤 اضغط للتحدث مع التلفاز");
@@ -200,7 +198,6 @@ public class PhoneMainActivity extends AppCompatActivity {
         micCard.addView(sendCmdBtn);
         controlContainer.addView(micCard);
 
-        // 2) الريموت الكامل
         LinearLayout remoteCard = makeCard();
         TextView rTitle = new TextView(this);
         rTitle.setText("🎮 الريموت الكامل");
@@ -215,14 +212,12 @@ public class PhoneMainActivity extends AppCompatActivity {
         remoteCard.addView(makeRemoteRow(new String[]{"🔉 -", "🔇 كتم", "🔊 +"}, new String[]{"VOL_DOWN", "MUTE", "VOL_UP"}));
         controlContainer.addView(remoteCard);
 
-        // 3) إرسال الملفات
         LinearLayout fileCard = makeCard();
         Button sendFileBtn = makeBtn("📁 إرسال ملف / صورة / APK للتلفاز", "#38BDF8", "#0F172A");
         sendFileBtn.setOnClickListener(v -> filePickerLauncher.launch(new String[]{"*/*"}));
         fileCard.addView(sendFileBtn);
         controlContainer.addView(fileCard);
 
-        // 4) المفاتيح
         LinearLayout keysCard = makeCard();
         gEdit = makeInput("الصق مفتاح Gemini هنا");
         gEdit.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
@@ -283,15 +278,19 @@ public class PhoneMainActivity extends AppCompatActivity {
         pairCard.setVisibility(paired ? View.GONE : View.VISIBLE);
         controlContainer.setVisibility(paired ? View.VISIBLE : View.GONE);
         if (paired) refreshTvStatus();
-        else discoverTvOnWifi();
+        else discoverTvOnWifi(false);
     }
 
-    private void discoverTvOnWifi() {
-        pairStatus.setText("⏳ جارٍ البحث التلقائي عن التلفاز في الشبكة...");
+    private void discoverTvOnWifi(boolean silentReconnect) {
+        if (silentReconnect && isReconnecting) return;
+        if (silentReconnect) isReconnecting = true;
+        else pairStatus.setText("⏳ جارٍ البحث التلقائي عن التلفاز في الشبكة...");
+
         String myIp = getLocalIpAddress();
         int lastDot = myIp.lastIndexOf('.');
         if (lastDot <= 0) {
-            pairStatus.setText("⚠️ تأكد من اتصالك بنفس Wi-Fi التلفاز");
+            isReconnecting = false;
+            if (!silentReconnect) pairStatus.setText("⚠️ تأكد من اتصالك بنفس Wi-Fi التلفاز");
             return;
         }
         String subnet = myIp.substring(0, lastDot + 1);
@@ -317,8 +316,14 @@ public class PhoneMainActivity extends AppCompatActivity {
                                 found.set(true);
                                 String model = txt.substring(10);
                                 mainHandler.post(() -> {
-                                    ipEdit.setText(candidate);
-                                    pairStatus.setText("✅ تم العثور على التلفاز: " + model + " (" + candidate + ")");
+                                    if (silentReconnect) {
+                                        prefs.edit().putString("tv_ip", candidate).apply();
+                                        Toast.makeText(this, "🔄 تم إعادة الاتصال بالتلفاز تلقائياً (" + candidate + ")", Toast.LENGTH_SHORT).show();
+                                        refreshTvStatus();
+                                    } else {
+                                        ipEdit.setText(candidate);
+                                        pairStatus.setText("✅ تم العثور على التلفاز: " + model + " (" + candidate + ")\nأدخل الرمز الظاهر على التلفاز:");
+                                    }
                                 });
                             }
                         }
@@ -329,8 +334,9 @@ public class PhoneMainActivity extends AppCompatActivity {
         scanPool.shutdown();
         executor.execute(() -> {
             try { scanPool.awaitTermination(4, TimeUnit.SECONDS); } catch (InterruptedException ignored) {}
-            if (!found.get()) {
-                mainHandler.post(() -> pairStatus.setText("⚠️ لم يُعثر تلقائياً — تأكد أن تطبيق Kikont TV Manager مفتوح على التلفاز."));
+            isReconnecting = false;
+            if (!found.get() && !silentReconnect) {
+                mainHandler.post(() -> pairStatus.setText("⚠️ لم يُعثر تلقائياً — تأكد أن التطبيق مفتوح على التلفاز."));
             }
         });
     }
@@ -434,8 +440,9 @@ public class PhoneMainActivity extends AppCompatActivity {
                     //noinspection ResultOfMethodCallIgnored
                     f.delete();
                     mainHandler.post(() -> {
-                        Toast.makeText(this, "تعذر الاتصال بالتلفاز", Toast.LENGTH_SHORT).show();
+                        Toast.makeText(this, "تعذر الاتصال بالتلفاز — جارٍ البحث عن التلفاز...", Toast.LENGTH_SHORT).show();
                         resetMicButton();
+                        discoverTvOnWifi(true);
                     });
                 }
             });
@@ -564,7 +571,9 @@ public class PhoneMainActivity extends AppCompatActivity {
                         mainHandler.post(() -> keyResultBox.setText(s));
                     }
                 }
-            } catch (Exception ignored) {}
+            } catch (Exception e) {
+                discoverTvOnWifi(true);
+            }
         });
     }
 
@@ -596,6 +605,7 @@ public class PhoneMainActivity extends AppCompatActivity {
                 }
             } catch (Exception e) {
                 mainHandler.post(() -> Toast.makeText(this, "فشل إرسال الملف", Toast.LENGTH_SHORT).show());
+                discoverTvOnWifi(true);
             }
         });
     }
@@ -634,7 +644,11 @@ public class PhoneMainActivity extends AppCompatActivity {
                         mainHandler.post(() -> cb.onRes(body));
                     }
                 }
-            } catch (Exception ignored) {}
+            } catch (Exception e) {
+                if (!"/api/typing".equals(path)) {
+                    discoverTvOnWifi(true);
+                }
+            }
         });
     }
 
