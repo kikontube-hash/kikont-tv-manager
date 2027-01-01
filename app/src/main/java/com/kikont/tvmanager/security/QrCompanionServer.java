@@ -249,6 +249,10 @@ public class QrCompanionServer {
                 }
                 GeminiClient gem = new GeminiClient();
                 GeminiClient.Result res = gem.generateSpeechWithRotation(vault, text);
+                if ((!res.success || res.imageBytes == null) && vault.hasGroqKey()) {
+                    GroqClient grq = new GroqClient();
+                    res = grq.generateArabicSpeechWithRotation(vault, text);
+                }
                 if (!res.success || res.imageBytes == null) {
                     sendText(out, 500, "text/plain; charset=UTF-8", "TTS Error", null);
                     return;
