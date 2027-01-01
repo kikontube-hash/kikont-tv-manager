@@ -13,6 +13,8 @@ import org.json.JSONObject;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyStore;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
 
 import javax.crypto.Cipher;
@@ -27,9 +29,13 @@ public class KeyVault {
     private static final String TRANSFORMATION = "AES/GCM/NoPadding";
 
     private static final String KEY_GEMINI = "enc_gemini_key";
+    private static final String KEY_GEMINI_LIST = "enc_gemini_list";
     private static final String KEY_SERPER = "enc_serper_key";
     private static final String KEY_GROQ = "enc_groq_key";
+    private static final String KEY_GROQ_LIST = "enc_groq_list";
 
+    private static final String PREF_GEMINI_IDX = "pref_gemini_idx";
+    private static final String PREF_GROQ_IDX = "pref_groq_idx";
     private static final String PREF_FONT_SIZE = "pref_font_size";
     private static final String PREF_BG_COLOR = "pref_bg_color";
     private static final String PREF_REMOTE_KEYCODE = "pref_remote_keycode";
@@ -41,6 +47,8 @@ public class KeyVault {
     private static final String PREF_PAIRING_TOKEN = "pref_pairing_token";
     private static final String PREF_PAIRED_TV_IP = "pref_paired_tv_ip";
     private static final String PREF_PAIRED_TV_TOKEN = "pref_paired_tv_token";
+    private static final String PREF_FRIENDLY_MODE = "pref_friendly_mode";
+    private static final String PREF_USER_NAME = "pref_user_name";
 
     private final SharedPreferences prefs;
 
@@ -113,18 +121,135 @@ public class KeyVault {
         }
     }
 
-    public void setGeminiKey(String key) { saveEncrypted(KEY_GEMINI, key); }
-    public String getGeminiKey() { return readDecrypted(KEY_GEMINI); }
-    public boolean hasGeminiKey() { return !getGeminiKey().isEmpty(); }
+    // --- إدارة تعدد مفاتيح Gemini ---
+    public synchronized void addGeminiKey(String rawInput) {
+        addKeysToList(KEY_GEMINI_LIST, KEY_GEMINI, rawInput);
+    }
 
+    public synchronized void setGeminiKey(String rawInput) {
+        addGeminiKey(rawInput);
+    }
+
+    public synchronized List<String> getGeminiKeys() {
+        return getKeysList(KEY_GEMINI_LIST, KEY_GEMINI);
+    }
+
+    public synchronized String getGeminiKey() {
+        List<String> keys = getGeminiKeys();
+        if (keys.isEmpty()) return "";
+        int idx = Math.abs(prefs.getInt(PREF_GEMINI_IDX, 0)) % keys.size();
+        return keys.get(idx);
+    }
+
+    public synchronized int getActiveGeminiIndex() {
+        List<String> keys = getGeminiKeys();
+        if (keys.isEmpty()) return 0;
+        return Math.abs(prefs.getInt(PREF_GEMINI_IDX, 0)) % keys.size();
+    }
+
+    public synchronized String rotateGeminiKey() {
+        List<String> keys = getGeminiKeys();
+        if (keys.isEmpty()) return "";
+        int next = (getActiveGeminiIndex() + 1) % keys.size();
+        prefs.edit().putInt(PREF_GEMINI_IDX, next).apply();
+        return keys.get(next);
+    }
+
+    public synchronized void setActiveGeminiIndex(int idx) {
+        prefs.edit().putInt(PREF_GEMINI_IDX, Math.max(0, idx)).apply();
+    }
+
+    public synchronized void clearGeminiKeys() {
+        prefs.edit().remove(KEY_GEMINI_LIST).remove(KEY_GEMINI).putInt(PREF_GEMINI_IDX, 0).apply();
+    }
+
+    public boolean hasGeminiKey() {
+        return !getGeminiKeys().isEmpty();
+    }
+
+    // --- إدارة تعدد مفاتيح Groq ---
+    public synchronized void addGroqKey(String rawInput) {
+        addKeysToList(KEY_GROQ_LIST, KEY_GROQ, rawInput);
+    }
+
+    public synchronized void setGroqKey(String rawInput) {
+        addGroqKey(rawInput);
+    }
+
+    public synchronized List<String> getGroqKeys() {
+        return getKeysList(KEY_GROQ_LIST, KEY_GROQ);
+    }
+
+    public synchronized String getGroqKey() {
+        List<String> keys = getGroqKeys();
+        if (keys.isEmpty()) return "";
+        int idx = Math.abs(prefs.getInt(PREF_GROQ_IDX, 0)) % keys.size();
+        return keys.get(idx);
+    }
+
+    public synchronized int getActiveGroqIndex() {
+        List<String> keys = getGroqKeys();
+        if (keys.isEmpty()) return 0;
+        return Math.abs(prefs.getInt(PREF_GROQ_IDX, 0)) % keys.size();
+    }
+
+    public synchronized String rotateGroqKey() {
+        List<String> keys = getGroqKeys();
+        if (keys.isEmpty()) return "";
+        int next = (getActiveGroqIndex() + 1) % keys.size();
+        prefs.edit().putInt(PREF_GROQ_IDX, next).apply();
+        return keys.get(next);
+    }
+
+    public synchronized void clearGroqKeys() {
+        prefs.edit().remove(KEY_GROQ_LIST).remove(KEY_GROQ).putInt(PREF_GROQ_IDX, 0).apply();
+    }
+
+    public boolean hasGroqKey() {
+        return !getGroqKeys().isEmpty();
+    }
+
+    private void addKeysToList(String listPref, String legacyPref, String rawInput) {
+        if (rawInput == null || rawInput.trim().isEmpty()) return;
+        List<String> current = getKeysList(listPref, legacyPref);
+        String[] parts = rawInput.split("[\\r\\n,;\\s]+");
+        for (String p : parts) {
+            String clean = p.trim();
+            if (!clean.isEmpty() && !current.contains(clean)) {
+                current.add(clean);
+            }
+        }
+        JSONArray arr = new JSONArray();
+        for (String k : current) arr.put(k);
+        saveEncrypted(listPref, arr.toString());
+        if (!current.isEmpty()) saveEncrypted(legacyPref, current.get(0));
+    }
+
+    private List<String> getKeysList(String listPref, String legacyPref) {
+        List<String> list = new ArrayList<>();
+        String jsonStr = readDecrypted(listPref);
+        if (!jsonStr.isEmpty()) {
+            try {
+                JSONArray arr = new JSONArray(jsonStr);
+                for (int i = 0; i < arr.length(); i++) {
+                    String k = arr.optString(i, "").trim();
+                    if (!k.isEmpty() && !list.contains(k)) list.add(k);
+                }
+            } catch (Exception ignored) {}
+        }
+        if (list.isEmpty()) {
+            String legacy = readDecrypted(legacyPref);
+            if (!legacy.isEmpty()) list.add(legacy);
+        }
+        return list;
+    }
+
+    // Serper
     public void setSerperKey(String key) { saveEncrypted(KEY_SERPER, key); }
     public String getSerperKey() { return readDecrypted(KEY_SERPER); }
     public boolean hasSerperKey() { return !getSerperKey().isEmpty(); }
 
-    public void setGroqKey(String key) { saveEncrypted(KEY_GROQ, key); }
-    public String getGroqKey() { return readDecrypted(KEY_GROQ); }
-    public boolean hasGroqKey() { return !getGroqKey().isEmpty(); }
-
+    // الاقتران
     public String getOrCreatePairingToken() {
         String token = prefs.getString(PREF_PAIRING_TOKEN, "");
         if (token.isEmpty()) {
@@ -147,6 +272,7 @@ public class KeyVault {
     public String getPairedTvIp() { return prefs.getString(PREF_PAIRED_TV_IP, ""); }
     public String getPairedTvToken() { return prefs.getString(PREF_PAIRED_TV_TOKEN, ""); }
 
+    // التفضيلات والشخصية
     public int getFontSizeSp() { return prefs.getInt(PREF_FONT_SIZE, 18); }
     public void setFontSizeSp(int sp) { prefs.edit().putInt(PREF_FONT_SIZE, Math.max(14, Math.min(28, sp))).apply(); }
 
@@ -164,6 +290,12 @@ public class KeyVault {
 
     public boolean isTtsEnabled() { return prefs.getBoolean(PREF_TTS_ENABLED, true); }
     public void setTtsEnabled(boolean enabled) { prefs.edit().putBoolean(PREF_TTS_ENABLED, enabled).apply(); }
+
+    public boolean isFriendlyCompanionMode() { return prefs.getBoolean(PREF_FRIENDLY_MODE, true); }
+    public void setFriendlyCompanionMode(boolean enabled) { prefs.edit().putBoolean(PREF_FRIENDLY_MODE, enabled).apply(); }
+
+    public String getUserName() { return prefs.getString(PREF_USER_NAME, ""); }
+    public void setUserName(String name) { prefs.edit().putString(PREF_USER_NAME, name == null ? "" : name.trim()).apply(); }
 
     public String getCity() { return prefs.getString(PREF_CITY, "Casablanca"); }
     public void setCity(String city) { prefs.edit().putString(PREF_CITY, city).apply(); }
