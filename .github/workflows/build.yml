@@ -42,14 +42,19 @@ jobs:
       - name: Build TV Manager APK
         run: gradle :app:assembleDebug --no-daemon
 
+      - name: Rename APKs Clearly
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk Kikont-TV-Manager.apk
+          cp phone/build/outputs/apk/debug/phone-debug.apk Kikon-Phone-Remote.apk
+
       - name: Upload TV APK
         uses: actions/upload-artifact@v4
         with:
           name: kikont-tv-manager-APK
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: Kikont-TV-Manager.apk
 
       - name: Upload Phone Remote APK
         uses: actions/upload-artifact@v4
         with:
           name: kikont-phone-remote-APK
-          path: phone/build/outputs/apk/debug/phone-debug.apk
+          path: Kikon-Phone-Remote.apk
