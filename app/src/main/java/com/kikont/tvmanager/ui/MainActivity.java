@@ -103,10 +103,16 @@ public class MainActivity extends AppCompatActivity {
                     sendTextCommand(cmd.trim());
                 }
             } else if (QrCompanionServer.ACTION_PHONE_VOICE_DONE.equals(action)) {
-                String reply = intent.getStringExtra(QrCompanionServer.EXTRA_COMMAND_TEXT);
-                if (reply != null && !reply.trim().isEmpty()) {
-                    appendBotBubble(reply, null, null);
-                    if (vault.isTtsEnabled()) voice.speak(reply);
+                AssistantBrain.BrainResponse last = AssistantBrain.getLastResponse();
+                if (last != null) {
+                    appendBotBubble(last.replyText, last.images, last.generatedImage);
+                    if (vault.isTtsEnabled()) voice.speak(last.replyText);
+                } else {
+                    String reply = intent.getStringExtra(QrCompanionServer.EXTRA_COMMAND_TEXT);
+                    if (reply != null && !reply.trim().isEmpty()) {
+                        appendBotBubble(reply, null, null);
+                        if (vault.isTtsEnabled()) voice.speak(reply);
+                    }
                 }
             } else if (QrCompanionServer.ACTION_LIVE_TYPING.equals(action)) {
                 String tgt = intent.getStringExtra(QrCompanionServer.EXTRA_TYPING_TARGET);
@@ -161,7 +167,6 @@ public class MainActivity extends AppCompatActivity {
                 new int[]{Color.parseColor("#0B1020"), Color.parseColor("#111936"), Color.parseColor("#090D1A")});
         root.setBackground(bgGrad);
 
-        // الشريط العلوي البسيط
         LinearLayout topBar = new LinearLayout(this);
         topBar.setOrientation(LinearLayout.HORIZONTAL);
         topBar.setGravity(Gravity.CENTER_VERTICAL);
@@ -189,13 +194,11 @@ public class MainActivity extends AppCompatActivity {
         topBar.addView(title);
         root.addView(topBar);
 
-        // المنطقة الوسطى: يسار QR | وسط زر الميكروفون المضيء | يمين المحادثة
         LinearLayout heroRow = new LinearLayout(this);
         heroRow.setOrientation(LinearLayout.HORIZONTAL);
         heroRow.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
         heroRow.setGravity(Gravity.CENTER_VERTICAL);
 
-        // 1) اليسار: بطاقة QR + الرمز
         LinearLayout qrCard = new LinearLayout(this);
         qrCard.setOrientation(LinearLayout.VERTICAL);
         qrCard.setGravity(Gravity.CENTER_HORIZONTAL);
@@ -217,7 +220,6 @@ public class MainActivity extends AppCompatActivity {
         qrCard.addView(qrDetailsText);
         heroRow.addView(qrCard, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.28f));
 
-        // 2) الوسط: زر الميكروفون الدائري المتوهج
         FrameLayout centerWrap = new FrameLayout(this);
         micOrbWrapper = new FrameLayout(this);
         micOrbWrapper.setFocusable(true);
@@ -231,8 +233,7 @@ public class MainActivity extends AppCompatActivity {
         halo.setGradientRadius(145f);
         halo.setColors(new int[]{Color.parseColor("#CC7C3AED"), Color.parseColor("#5538BDF8"), Color.TRANSPARENT});
         micOrbGlow.setBackground(halo);
-        FrameLayout.LayoutParams glowLp = new FrameLayout.LayoutParams(260, 260, Gravity.CENTER);
-        micOrbWrapper.addView(micOrbGlow, glowLp);
+        micOrbWrapper.addView(micOrbGlow, new FrameLayout.LayoutParams(260, 260, Gravity.CENTER));
 
         micOrbCircle = new FrameLayout(this);
         applyOrbStyle(false, false);
@@ -251,7 +252,6 @@ public class MainActivity extends AppCompatActivity {
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
         heroRow.addView(centerWrap, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.32f));
 
-        // 3) اليمين: المحادثة
         chatScroll = new ScrollView(this);
         TvUiHelper.prepareTvScrollView(chatScroll);
         chatContainer = new LinearLayout(this);
@@ -263,7 +263,6 @@ public class MainActivity extends AppCompatActivity {
         root.addView(heroRow, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        // صف الأزرار 1: التحكم بالوسائط والصوت والمداخل
         HorizontalScrollView hsv1 = makeButtonScroller();
         LinearLayout row1 = new LinearLayout(this);
         row1.setOrientation(LinearLayout.HORIZONTAL);
@@ -300,7 +299,6 @@ public class MainActivity extends AppCompatActivity {
         hsv1.addView(row1);
         root.addView(hsv1);
 
-        // صف الأزرار 2: معلومات الجهاز والشبكة والتطبيقات والإعدادات
         HorizontalScrollView hsv2 = makeButtonScroller();
         LinearLayout row2 = new LinearLayout(this);
         row2.setOrientation(LinearLayout.HORIZONTAL);
@@ -355,7 +353,6 @@ public class MainActivity extends AppCompatActivity {
         hsv2.addView(row2);
         root.addView(hsv2);
 
-        // الشريط السفلي للكتابة الدائرية والإرسال
         LinearLayout inputBar = new LinearLayout(this);
         inputBar.setOrientation(LinearLayout.HORIZONTAL);
         inputBar.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
