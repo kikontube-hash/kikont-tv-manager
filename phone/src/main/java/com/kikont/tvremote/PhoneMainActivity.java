@@ -50,7 +50,9 @@ import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.net.NetworkInterface;
 import java.net.URLEncoder;
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -82,13 +84,14 @@ public class PhoneMainActivity extends AppCompatActivity {
     private boolean recording = false;
     private MediaPlayer mediaPlayer;
     private boolean voiceReplyEnabled = true;
+    private volatile boolean stopAudioQueue = false;
     private String lastReplyText = "";
     private volatile boolean isReconnecting = false;
 
     private LinearLayout pairCard, controlContainer;
     private EditText ipEdit, pinEdit, cmdEdit, gEdit, sEdit, qEdit, cityEdit;
     private TextView pairStatus, voiceResultBox, keyResultBox;
-    private Button bigMicBtn, voiceToggleBtn, replayBtn;
+    private Button bigMicBtn, voiceToggleBtn, replayBtn, stopPhoneVoiceBtn;
     private ObjectAnimator micPulseAnim;
 
     private final ActivityResultLauncher<ScanOptions> qrScannerLauncher =
@@ -170,11 +173,8 @@ public class PhoneMainActivity extends AppCompatActivity {
         }
         if (raw.matches("\\d{4,6}")) {
             pinEdit.setText(raw);
-            if (!ipEdit.getText().toString().trim().isEmpty()) {
-                doPairWithTv();
-            } else {
-                Toast.makeText(this, "تم لصق رمز PIN ✓", Toast.LENGTH_SHORT).show();
-            }
+            if (!ipEdit.getText().toString().trim().isEmpty()) doPairWithTv();
+            else Toast.makeText(this, "تم لصق رمز PIN ✓", Toast.LENGTH_SHORT).show();
             return true;
         }
         return false;
@@ -195,7 +195,7 @@ public class PhoneMainActivity extends AppCompatActivity {
         });
 
         TextView title = new TextView(this);
-        title.setText("📱 Kikon Remote — التحكم بالصوت والريموت");
+        title.setText("📱 Kikon Remote — صديقك وريموت التلفاز");
         title.setTextColor(Color.parseColor("#38BDF8"));
         title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
         title.setPadding(0, 0, 0, 8);
@@ -237,6 +237,7 @@ public class PhoneMainActivity extends AppCompatActivity {
         controlContainer = new LinearLayout(this);
         controlContainer.setOrientation(LinearLayout.VERTICAL);
 
+        // 1) الميكروفون المضيء + الصوت المتواصل
         LinearLayout micCard = makeCard();
         bigMicBtn = new Button(this);
         bigMicBtn.setText("🎤 اضغط للتحدث مع التلفاز");
@@ -249,22 +250,47 @@ public class PhoneMainActivity extends AppCompatActivity {
 
         LinearLayout audioControls = new LinearLayout(this);
         audioControls.setOrientation(LinearLayout.HORIZONTAL);
-        voiceToggleBtn = makeBtn(voiceReplyEnabled ? "🔊 سماع الرد بالهاتف: مفعّل" : "🔇 سماع الرد: مكتوم", "#334155", "#FFFFFF");
+        voiceToggleBtn = makeBtn(voiceReplyEnabled ? "🔊 الصوت بالهاتف: مفعّل" : "🔇 الصوت: مكتوم", "#334155", "#FFFFFF");
         voiceToggleBtn.setOnClickListener(v -> {
             voiceReplyEnabled = !voiceReplyEnabled;
             prefs.edit().putBoolean("voice_reply", voiceReplyEnabled).apply();
-            voiceToggleBtn.setText(voiceReplyEnabled ? "🔊 سماع الرد بالهاتف: مفعّل" : "🔇 سماع الرد: مكتوم");
+            voiceToggleBtn.setText(voiceReplyEnabled ? "🔊 الصوت بالهاتف: مفعّل" : "🔇 الصوت: مكتوم");
             if (!voiceReplyEnabled) stopPlayingAudio();
         });
         audioControls.addView(voiceToggleBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        replayBtn = makeBtn("🔊 أعد الاستماع", "#1E40AF", "#FFFFFF");
+        stopPhoneVoiceBtn = makeBtn("⏹️ إيقاف", "#7F1D1D", "#FFFFFF");
+        stopPhoneVoiceBtn.setVisibility(View.GONE);
+        stopPhoneVoiceBtn.setOnClickListener(v -> stopPlayingAudio());
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.7f);
+        slp.setMargins(6, 6, 0, 6);
+        audioControls.addView(stopPhoneVoiceBtn, slp);
+
+        replayBtn = makeBtn("🔊 أعد", "#1E40AF", "#FFFFFF");
         replayBtn.setVisibility(View.GONE);
-        replayBtn.setOnClickListener(v -> playTtsOnPhone(lastReplyText));
-        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        rlp.setMargins(8, 6, 0, 6);
+        replayBtn.setOnClickListener(v -> playLongTtsOnPhone(lastReplyText));
+        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.7f);
+        rlp.setMargins(6, 6, 0, 6);
         audioControls.addView(replayBtn, rlp);
         micCard.addView(audioControls);
+
+        // أزرار الصديق السريعة
+        LinearLayout funRow = new LinearLayout(this);
+        funRow.setOrientation(LinearLayout.HORIZONTAL);
+        Button pStory = makeBtn("📖 قصة", "#1E293B", "#FACC15");
+        pStory.setOnClickListener(v -> postForm("/api/command", "cmd=" + enc("احكي ليا قصة مشوقة بالدارجة"), null));
+        funRow.addView(pStory, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        Button pQuiz = makeBtn("🧠 مسابقة", "#1E293B", "#38BDF8");
+        pQuiz.setOnClickListener(v -> postForm("/api/command", "cmd=" + enc("لعب معايا مسابقة أسئلة وحزازير"), null));
+        LinearLayout.LayoutParams qlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        qlp.setMargins(6, 6, 6, 6);
+        funRow.addView(pQuiz, qlp);
+
+        Button pRam = makeBtn("🧹 تسريع", "#1E293B", "#22C55E");
+        pRam.setOnClickListener(v -> postForm("/api/command", "cmd=" + enc("نظف الرام وسرع الصندوق"), null));
+        funRow.addView(pRam, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        micCard.addView(funRow);
 
         voiceResultBox = new TextView(this);
         voiceResultBox.setTextColor(Color.WHITE);
@@ -293,6 +319,7 @@ public class PhoneMainActivity extends AppCompatActivity {
         micCard.addView(sendCmdBtn);
         controlContainer.addView(micCard);
 
+        // 2) الريموت الكامل
         LinearLayout remoteCard = makeCard();
         TextView rTitle = new TextView(this);
         rTitle.setText("🎮 الريموت الكامل");
@@ -303,31 +330,33 @@ public class PhoneMainActivity extends AppCompatActivity {
         remoteCard.addView(makeRemoteRow(new String[]{"", "▲", ""}, new String[]{"", "DPAD_UP", ""}));
         remoteCard.addView(makeRemoteRow(new String[]{"◀", "OK", "▶"}, new String[]{"DPAD_LEFT", "DPAD_CENTER", "DPAD_RIGHT"}));
         remoteCard.addView(makeRemoteRow(new String[]{"", "▼", ""}, new String[]{"", "DPAD_DOWN", ""}));
-        remoteCard.addView(makeRemoteRow(new String[]{"↩️ رجوع", "🏠 الرئيسية", "⏯️"}, new String[]{"BACK", "HOME", "PLAY_PAUSE"}));
+        remoteCard.addView(makeRemoteRow(new String[]{"↩️ رجوع", "🏠 الرئيسية"}, new String[]{"BACK", "HOME"}));
         remoteCard.addView(makeRemoteRow(new String[]{"🔉 -", "🔇 كتم", "🔊 +"}, new String[]{"VOL_DOWN", "MUTE", "VOL_UP"}));
         controlContainer.addView(remoteCard);
 
+        // 3) إرسال الملفات
         LinearLayout fileCard = makeCard();
-        Button sendFileBtn = makeBtn("📁 إرسال ملف / صورة / APK للتلفاز", "#38BDF8", "#0F172A");
+        Button sendFileBtn = makeBtn("📁 إرسال ملف / APK للتلفاز", "#38BDF8", "#0F172A");
         sendFileBtn.setOnClickListener(v -> filePickerLauncher.launch(new String[]{"*/*"}));
         fileCard.addView(sendFileBtn);
         controlContainer.addView(fileCard);
 
+        // 4) تعدد المفاتيح والتبديل
         LinearLayout keysCard = makeCard();
-        gEdit = makeInput("الصق مفتاح Gemini هنا");
+        gEdit = makeInput("أضف مفتاح Gemini جديد (يُضاف مع السابق بدون مسح)");
         gEdit.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        sEdit = makeInput("الصق مفتاح Serper (اختياري)");
-        sEdit.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        qEdit = makeInput("الصق مفتاح Groq (اختياري)");
+        qEdit = makeInput("أضف مفتاح Groq جديد (اختياري)");
         qEdit.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        sEdit = makeInput("مفتاح Serper للصور (اختياري)");
+        sEdit.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
         cityEdit = makeInput("المدينة (مثلاً Casablanca)");
         keysCard.addView(gEdit);
-        keysCard.addView(sEdit);
         keysCard.addView(qEdit);
+        keysCard.addView(sEdit);
         keysCard.addView(cityEdit);
 
         LinearLayout kRow = new LinearLayout(this);
-        Button saveK = makeBtn("💾 حفظ المفاتيح", "#22C55E", "#0F172A");
+        Button saveK = makeBtn("➕ إضافة وحفظ", "#22C55E", "#0F172A");
         saveK.setOnClickListener(v -> {
             String body = "gemini=" + enc(gEdit.getText().toString())
                     + "&serper=" + enc(sEdit.getText().toString())
@@ -340,13 +369,19 @@ public class PhoneMainActivity extends AppCompatActivity {
         });
         kRow.addView(saveK, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        Button testK = makeBtn("🔍 فحص الصلاحية", "#38BDF8", "#0F172A");
+        Button rotK = makeBtn("🔄 تبديل", "#1E40AF", "#FFFFFF");
+        rotK.setOnClickListener(v -> postForm("/api/rotate_key", "", res -> keyResultBox.setText(res)));
+        LinearLayout.LayoutParams rotLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.7f);
+        rotLp.setMargins(6, 6, 0, 6);
+        kRow.addView(rotK, rotLp);
+
+        Button testK = makeBtn("🔍 فحص الكل", "#38BDF8", "#0F172A");
         testK.setOnClickListener(v -> {
-            keyResultBox.setText("⏳ جارٍ الفحص...");
+            keyResultBox.setText("⏳ جارٍ فحص جميع المفاتيح...");
             postForm("/api/test_keys", "", res -> keyResultBox.setText(res));
         });
-        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        tlp.setMargins(8, 6, 0, 6);
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.9f);
+        tlp.setMargins(6, 6, 0, 6);
         kRow.addView(testK, tlp);
         keysCard.addView(kRow);
 
@@ -452,11 +487,11 @@ public class PhoneMainActivity extends AppCompatActivity {
                                 mainHandler.post(() -> {
                                     if (silentReconnect) {
                                         prefs.edit().putString("tv_ip", candidate).apply();
-                                        Toast.makeText(this, "🔄 تم إعادة الاتصال بالتلفاز تلقائياً (" + candidate + ")", Toast.LENGTH_SHORT).show();
+                                        Toast.makeText(this, "🔄 تم إعادة الاتصال بالتلفاز تلقائياً", Toast.LENGTH_SHORT).show();
                                         refreshTvStatus();
                                     } else {
                                         ipEdit.setText(candidate);
-                                        pairStatus.setText("✅ تم العثور على التلفاز: " + model + " (" + candidate + ")\nأدخل الرمز أو امسح QR:");
+                                        pairStatus.setText("✅ تم العثور على التلفاز: " + model + " (" + candidate + ")");
                                     }
                                 });
                             }
@@ -480,9 +515,7 @@ public class PhoneMainActivity extends AppCompatActivity {
             for (NetworkInterface ni : Collections.list(NetworkInterface.getNetworkInterfaces())) {
                 if (!ni.isUp() || ni.isLoopback()) continue;
                 for (InetAddress addr : Collections.list(ni.getInetAddresses())) {
-                    if (!addr.isLoopbackAddress() && addr instanceof Inet4Address) {
-                        return addr.getHostAddress();
-                    }
+                    if (!addr.isLoopbackAddress() && addr instanceof Inet4Address) return addr.getHostAddress();
                 }
             }
         } catch (Exception ignored) {}
@@ -539,10 +572,7 @@ public class PhoneMainActivity extends AppCompatActivity {
         } else {
             stopMicPulse();
             File f = stopMicRecording();
-            if (f == null) {
-                resetMicButton();
-                return;
-            }
+            if (f == null) { resetMicButton(); return; }
             bigMicBtn.setText("⏳ جارٍ الإرسال والتنفيذ على التلفاز...");
             styleMicButton("#D97706", "#FEF08A", "#0F172A");
 
@@ -566,7 +596,7 @@ public class PhoneMainActivity extends AppCompatActivity {
                             replayBtn.setVisibility(View.VISIBLE);
                             bigMicBtn.setText("✅ تم التنفيذ! اضغط للتحدث مجدداً");
                             styleMicButton("#16A34A", "#86EFAC", "#0F172A");
-                            if (voiceReplyEnabled) playTtsOnPhone(reply);
+                            if (voiceReplyEnabled) playLongTtsOnPhone(reply);
                             mainHandler.postDelayed(this::resetMicButton, 2600);
                         });
                     }
@@ -614,40 +644,88 @@ public class PhoneMainActivity extends AppCompatActivity {
         return currentAudioFile;
     }
 
-    private void playTtsOnPhone(String text) {
+    private void playLongTtsOnPhone(String text) {
         if (text == null || text.trim().isEmpty()) return;
+        String clean = text.replaceAll("🎤 «.*?»", "")
+                .replaceAll("[📺🎤🔊📱▶️⏱️🌤️🧠🎨🧹🩺🚀📦📥•✅❌⚠️📖🎬🌙⏰]", " ").trim();
+        if (clean.length() > 4500) clean = clean.substring(0, 4500);
+        List<String> chunks = splitChunks(clean, 340);
+        if (chunks.isEmpty()) return;
+
+        stopPlayingAudio();
+        stopAudioQueue = false;
+        mainHandler.post(() -> stopPhoneVoiceBtn.setVisibility(View.VISIBLE));
+        playChunkIndex(chunks, 0);
+    }
+
+    private void playChunkIndex(List<String> chunks, int index) {
+        if (stopAudioQueue || index >= chunks.size()) {
+            mainHandler.post(() -> stopPhoneVoiceBtn.setVisibility(View.GONE));
+            return;
+        }
         String ip = prefs.getString("tv_ip", "");
         String tok = prefs.getString("tv_token", "");
         if (ip.isEmpty() || tok.isEmpty()) return;
+
         executor.execute(() -> {
             try {
                 Request req = new Request.Builder()
                         .url("http://" + ip + ":" + TV_PORT + "/api/tts")
                         .addHeader("X-Pair-Token", tok)
-                        .post(RequestBody.create("text=" + enc(text), MediaType.parse("application/x-www-form-urlencoded")))
+                        .post(RequestBody.create("text=" + enc(chunks.get(index)), MediaType.parse("application/x-www-form-urlencoded")))
                         .build();
                 try (Response resp = http.newCall(req).execute()) {
-                    if (!resp.isSuccessful() || resp.body() == null) return;
+                    if (!resp.isSuccessful() || resp.body() == null || stopAudioQueue) {
+                        playChunkIndex(chunks, index + 1);
+                        return;
+                    }
                     byte[] wav = resp.body().bytes();
-                    File outWav = new File(getCacheDir(), "tts_reply.wav");
+                    File outWav = new File(getCacheDir(), "tts_chunk_" + (index % 2) + ".wav");
                     try (FileOutputStream fos = new FileOutputStream(outWav)) {
                         fos.write(wav);
                     }
                     mainHandler.post(() -> {
+                        if (stopAudioQueue) return;
                         try {
-                            stopPlayingAudio();
+                            releasePlayerOnly();
                             mediaPlayer = new MediaPlayer();
                             mediaPlayer.setDataSource(outWav.getAbsolutePath());
+                            mediaPlayer.setOnCompletionListener(mp -> playChunkIndex(chunks, index + 1));
                             mediaPlayer.prepare();
                             mediaPlayer.start();
-                        } catch (Exception ignored) {}
+                        } catch (Exception e) {
+                            playChunkIndex(chunks, index + 1);
+                        }
                     });
                 }
-            } catch (Exception ignored) {}
+            } catch (Exception e) {
+                playChunkIndex(chunks, index + 1);
+            }
         });
     }
 
-    private void stopPlayingAudio() {
+    private List<String> splitChunks(String text, int maxLen) {
+        List<String> out = new ArrayList<>();
+        String rem = text.trim();
+        while (!rem.isEmpty()) {
+            if (rem.length() <= maxLen) { out.add(rem); break; }
+            int cut = -1;
+            String zone = rem.substring(0, maxLen);
+            for (char sep : new char[]{'\n', '.', '؟', '!', '،'}) {
+                int idx = zone.lastIndexOf(sep);
+                if (idx > maxLen / 3 && idx > cut) cut = idx + 1;
+            }
+            if (cut <= 0) {
+                int sp = zone.lastIndexOf(' ');
+                cut = sp > 0 ? sp : maxLen;
+            }
+            out.add(rem.substring(0, cut).trim());
+            rem = rem.substring(cut).trim();
+        }
+        return out;
+    }
+
+    private void releasePlayerOnly() {
         if (mediaPlayer != null) {
             try {
                 if (mediaPlayer.isPlaying()) mediaPlayer.stop();
@@ -655,6 +733,14 @@ public class PhoneMainActivity extends AppCompatActivity {
             } catch (Exception ignored) {}
             mediaPlayer = null;
         }
+    }
+
+    private void stopPlayingAudio() {
+        stopAudioQueue = true;
+        releasePlayerOnly();
+        mainHandler.post(() -> {
+            if (stopPhoneVoiceBtn != null) stopPhoneVoiceBtn.setVisibility(View.GONE);
+        });
     }
 
     private void resetMicButton() {
@@ -684,10 +770,7 @@ public class PhoneMainActivity extends AppCompatActivity {
     }
 
     private void stopMicPulse() {
-        if (micPulseAnim != null) {
-            micPulseAnim.cancel();
-            micPulseAnim = null;
-        }
+        if (micPulseAnim != null) { micPulseAnim.cancel(); micPulseAnim = null; }
         bigMicBtn.setScaleX(1.0f);
         bigMicBtn.setScaleY(1.0f);
     }
@@ -779,9 +862,7 @@ public class PhoneMainActivity extends AppCompatActivity {
                     }
                 }
             } catch (Exception e) {
-                if (!"/api/typing".equals(path)) {
-                    discoverTvOnWifi(true);
-                }
+                if (!"/api/typing".equals(path)) discoverTvOnWifi(true);
             }
         });
     }
