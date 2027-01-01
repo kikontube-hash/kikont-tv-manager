@@ -7,13 +7,13 @@
     <application
         android:allowBackup="false"
         android:icon="@drawable/ic_phone_logo"
-        android:label="Kikont Remote"
+        android:label="Kikon Remote"
         android:supportsRtl="true"
         android:theme="@style/Theme.AppCompat.NoActionBar"
         android:usesCleartextTraffic="true">
 
         <activity
-            android:name=".PhoneMainActivity"
+            android:name="com.kikont.tvremote.PhoneMainActivity"
             android:exported="true"
             android:windowSoftInputMode="stateHidden|adjustResize">
             <intent-filter>
