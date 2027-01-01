@@ -20,6 +20,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.OpenableColumns;
+import android.speech.tts.TextToSpeech;
 import android.text.Editable;
 import android.text.TextWatcher;
 import android.util.TypedValue;
@@ -53,6 +54,7 @@ import java.net.URLEncoder;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -83,6 +85,8 @@ public class PhoneMainActivity extends AppCompatActivity {
     private File currentAudioFile;
     private boolean recording = false;
     private MediaPlayer mediaPlayer;
+    private TextToSpeech phoneTts;
+    private boolean phoneTtsReady = false;
     private boolean voiceReplyEnabled = true;
     private volatile boolean stopAudioQueue = false;
     private String lastReplyText = "";
@@ -119,10 +123,25 @@ public class PhoneMainActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
         prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
         voiceReplyEnabled = prefs.getBoolean("voice_reply", true);
+        initPhoneTts();
         buildUi();
         if (!handleDeepLinkIntent(getIntent())) {
             updatePairingState();
         }
+    }
+
+    private void initPhoneTts() {
+        try {
+            phoneTts = new TextToSpeech(this, status -> {
+                if (status == TextToSpeech.SUCCESS) {
+                    int r = phoneTts.setLanguage(new Locale("ar"));
+                    if (r == TextToSpeech.LANG_MISSING_DATA || r == TextToSpeech.LANG_NOT_SUPPORTED) {
+                        phoneTts.setLanguage(Locale.getDefault());
+                    }
+                    phoneTtsReady = true;
+                }
+            });
+        } catch (Exception ignored) {}
     }
 
     @Override
@@ -237,7 +256,6 @@ public class PhoneMainActivity extends AppCompatActivity {
         controlContainer = new LinearLayout(this);
         controlContainer.setOrientation(LinearLayout.VERTICAL);
 
-        // 1) الميكروفون المضيء + الصوت المتواصل
         LinearLayout micCard = makeCard();
         bigMicBtn = new Button(this);
         bigMicBtn.setText("🎤 اضغط للتحدث مع التلفاز");
@@ -274,7 +292,6 @@ public class PhoneMainActivity extends AppCompatActivity {
         audioControls.addView(replayBtn, rlp);
         micCard.addView(audioControls);
 
-        // أزرار الصديق السريعة
         LinearLayout funRow = new LinearLayout(this);
         funRow.setOrientation(LinearLayout.HORIZONTAL);
         Button pStory = makeBtn("📖 قصة", "#1E293B", "#FACC15");
@@ -319,7 +336,6 @@ public class PhoneMainActivity extends AppCompatActivity {
         micCard.addView(sendCmdBtn);
         controlContainer.addView(micCard);
 
-        // 2) الريموت الكامل
         LinearLayout remoteCard = makeCard();
         TextView rTitle = new TextView(this);
         rTitle.setText("🎮 الريموت الكامل");
@@ -334,14 +350,12 @@ public class PhoneMainActivity extends AppCompatActivity {
         remoteCard.addView(makeRemoteRow(new String[]{"🔉 -", "🔇 كتم", "🔊 +"}, new String[]{"VOL_DOWN", "MUTE", "VOL_UP"}));
         controlContainer.addView(remoteCard);
 
-        // 3) إرسال الملفات
         LinearLayout fileCard = makeCard();
         Button sendFileBtn = makeBtn("📁 إرسال ملف / APK للتلفاز", "#38BDF8", "#0F172A");
         sendFileBtn.setOnClickListener(v -> filePickerLauncher.launch(new String[]{"*/*"}));
         fileCard.addView(sendFileBtn);
         controlContainer.addView(fileCard);
 
-        // 4) تعدد المفاتيح والتبديل
         LinearLayout keysCard = makeCard();
         gEdit = makeInput("أضف مفتاح Gemini جديد (يُضاف مع السابق بدون مسح)");
         gEdit.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
@@ -648,8 +662,9 @@ public class PhoneMainActivity extends AppCompatActivity {
         if (text == null || text.trim().isEmpty()) return;
         String clean = text.replaceAll("🎤 «.*?»", "")
                 .replaceAll("[📺🎤🔊📱▶️⏱️🌤️🧠🎨🧹🩺🚀📦📥•✅❌⚠️📖🎬🌙⏰]", " ").trim();
+        if (clean.isEmpty()) return;
         if (clean.length() > 4500) clean = clean.substring(0, 4500);
-        List<String> chunks = splitChunks(clean, 340);
+        List<String> chunks = splitChunks(clean, 850);
         if (chunks.isEmpty()) return;
 
         stopPlayingAudio();
@@ -665,7 +680,10 @@ public class PhoneMainActivity extends AppCompatActivity {
         }
         String ip = prefs.getString("tv_ip", "");
         String tok = prefs.getString("tv_token", "");
-        if (ip.isEmpty() || tok.isEmpty()) return;
+        if (ip.isEmpty() || tok.isEmpty()) {
+            speakWithLocalPhoneTts(chunks, index);
+            return;
+        }
 
         executor.execute(() -> {
             try {
@@ -675,10 +693,11 @@ public class PhoneMainActivity extends AppCompatActivity {
                         .post(RequestBody.create("text=" + enc(chunks.get(index)), MediaType.parse("application/x-www-form-urlencoded")))
                         .build();
                 try (Response resp = http.newCall(req).execute()) {
-                    if (!resp.isSuccessful() || resp.body() == null || stopAudioQueue) {
-                        playChunkIndex(chunks, index + 1);
+                    if (!resp.isSuccessful() || resp.body() == null) {
+                        speakWithLocalPhoneTts(chunks, index);
                         return;
                     }
+                    if (stopAudioQueue) return;
                     byte[] wav = resp.body().bytes();
                     File outWav = new File(getCacheDir(), "tts_chunk_" + (index % 2) + ".wav");
                     try (FileOutputStream fos = new FileOutputStream(outWav)) {
@@ -694,12 +713,22 @@ public class PhoneMainActivity extends AppCompatActivity {
                             mediaPlayer.prepare();
                             mediaPlayer.start();
                         } catch (Exception e) {
-                            playChunkIndex(chunks, index + 1);
+                            speakWithLocalPhoneTts(chunks, index);
                         }
                     });
                 }
             } catch (Exception e) {
-                playChunkIndex(chunks, index + 1);
+                speakWithLocalPhoneTts(chunks, index);
+            }
+        });
+    }
+
+    private void speakWithLocalPhoneTts(List<String> chunks, int startIndex) {
+        mainHandler.post(() -> {
+            if (stopAudioQueue || !phoneTtsReady || phoneTts == null) return;
+            for (int i = startIndex; i < chunks.size(); i++) {
+                int mode = (i == startIndex) ? TextToSpeech.QUEUE_FLUSH : TextToSpeech.QUEUE_ADD;
+                phoneTts.speak(chunks.get(i), mode, null, "ph_" + i);
             }
         });
     }
@@ -738,6 +767,9 @@ public class PhoneMainActivity extends AppCompatActivity {
     private void stopPlayingAudio() {
         stopAudioQueue = true;
         releasePlayerOnly();
+        if (phoneTts != null) {
+            try { phoneTts.stop(); } catch (Exception ignored) {}
+        }
         mainHandler.post(() -> {
             if (stopPhoneVoiceBtn != null) stopPhoneVoiceBtn.setVisibility(View.GONE);
         });
@@ -939,6 +971,9 @@ public class PhoneMainActivity extends AppCompatActivity {
         stopMicPulse();
         stopPlayingAudio();
         stopMicRecording();
+        if (phoneTts != null) {
+            try { phoneTts.shutdown(); } catch (Exception ignored) {}
+        }
         super.onDestroy();
     }
 }
