@@ -4,6 +4,9 @@ import android.Manifest;
 import android.animation.ObjectAnimator;
 import android.animation.PropertyValuesHolder;
 import android.animation.ValueAnimator;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
@@ -33,6 +36,12 @@ import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.content.ContextCompat;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
+
+import com.journeyapps.barcodescanner.ScanContract;
+import com.journeyapps.barcodescanner.ScanOptions;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -82,6 +91,15 @@ public class PhoneMainActivity extends AppCompatActivity {
     private Button bigMicBtn, voiceToggleBtn, replayBtn;
     private ObjectAnimator micPulseAnim;
 
+    private final ActivityResultLauncher<ScanOptions> qrScannerLauncher =
+            registerForActivityResult(new ScanContract(), result -> {
+                if (result.getContents() != null) {
+                    if (!handleScannedOrPasted(result.getContents())) {
+                        Toast.makeText(this, "تم مسح: " + result.getContents(), Toast.LENGTH_SHORT).show();
+                    }
+                }
+            });
+
     private final ActivityResultLauncher<String> micPermLauncher =
             registerForActivityResult(new ActivityResultContracts.RequestPermission(), granted -> {
                 if (granted) toggleDirectVoice();
@@ -99,7 +117,67 @@ public class PhoneMainActivity extends AppCompatActivity {
         prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
         voiceReplyEnabled = prefs.getBoolean("voice_reply", true);
         buildUi();
-        updatePairingState();
+        if (!handleDeepLinkIntent(getIntent())) {
+            updatePairingState();
+        }
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleDeepLinkIntent(intent);
+    }
+
+    private boolean handleDeepLinkIntent(Intent intent) {
+        if (intent == null || intent.getData() == null) return false;
+        return handleScannedOrPasted(intent.getData().toString());
+    }
+
+    private boolean handleScannedOrPasted(String rawText) {
+        if (rawText == null) return false;
+        String raw = rawText.trim();
+        if (raw.startsWith("kikont://pair")) {
+            Uri data = Uri.parse(raw);
+            String ip = data.getQueryParameter("ip");
+            String token = data.getQueryParameter("token");
+            String pin = data.getQueryParameter("pin");
+            if (ip != null && !ip.trim().isEmpty() && token != null && !token.trim().isEmpty()) {
+                prefs.edit().putString("tv_ip", ip.trim()).putString("tv_token", token.trim()).apply();
+                updatePairingState();
+                Toast.makeText(this, "✅ تم الاقتران التلقائي بالتلفاز بنجاح!", Toast.LENGTH_LONG).show();
+                return true;
+            }
+            if (ip != null && !ip.trim().isEmpty()) ipEdit.setText(ip.trim());
+            if (pin != null && !pin.trim().isEmpty()) {
+                pinEdit.setText(pin.trim());
+                doPairWithTv();
+                return true;
+            }
+        }
+        if (raw.startsWith("http://") || raw.startsWith("https://")) {
+            try {
+                Uri u = Uri.parse(raw);
+                String host = u.getHost();
+                String tok = u.getQueryParameter("pair");
+                if (host != null && tok != null && !tok.isEmpty()) {
+                    prefs.edit().putString("tv_ip", host).putString("tv_token", tok).apply();
+                    updatePairingState();
+                    Toast.makeText(this, "✅ تم الاقتران الفوري عبر QR!", Toast.LENGTH_LONG).show();
+                    return true;
+                }
+            } catch (Exception ignored) {}
+        }
+        if (raw.matches("\\d{4,6}")) {
+            pinEdit.setText(raw);
+            if (!ipEdit.getText().toString().trim().isEmpty()) {
+                doPairWithTv();
+            } else {
+                Toast.makeText(this, "تم لصق رمز PIN ✓", Toast.LENGTH_SHORT).show();
+            }
+            return true;
+        }
+        return false;
     }
 
     private void buildUi() {
@@ -108,21 +186,38 @@ public class PhoneMainActivity extends AppCompatActivity {
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(24, 24, 24, 28);
+        root.setPadding(24, 64, 24, 32);
+
+        ViewCompat.setOnApplyWindowInsetsListener(root, (v, insets) -> {
+            Insets sys = insets.getInsets(WindowInsetsCompat.Type.systemBars());
+            v.setPadding(sys.left + 24, sys.top + 20, sys.right + 24, sys.bottom + 24);
+            return insets;
+        });
 
         TextView title = new TextView(this);
         title.setText("📱 Kikon Remote — التحكم بالصوت والريموت");
         title.setTextColor(Color.parseColor("#38BDF8"));
         title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
+        title.setPadding(0, 0, 0, 8);
         root.addView(title);
 
         pairCard = makeCard();
         pairStatus = new TextView(this);
         pairStatus.setTextColor(Color.parseColor("#FACC15"));
-        pairStatus.setText("⏳ جارٍ البحث عن التلفاز في الشبكة...\n💡 تجد رمز PIN في يسار الشاشة الرئيسية للتلفاز.");
+        pairStatus.setText("امسح رمز QR الظاهر على يسار شاشة التلفاز للربط الفوري:");
         pairCard.addView(pairStatus);
 
-        Button scanBtn = makeBtn("🔍 إعادة البحث عن التلفاز", "#38BDF8", "#0F172A");
+        Button qrScanBtn = makeBtn("📷 مسح رمز QR من التلفاز للربط الفوري", "#22C55E", "#0F172A");
+        qrScanBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
+        qrScanBtn.setPadding(20, 26, 20, 26);
+        qrScanBtn.setOnClickListener(v -> launchQrScanner());
+        pairCard.addView(qrScanBtn);
+
+        Button pasteCodeBtn = makeBtn("📋 لصق كود الربط من الحافظة", "#334155", "#FFFFFF");
+        pasteCodeBtn.setOnClickListener(v -> pastePairingCodeFromClipboard());
+        pairCard.addView(pasteCodeBtn);
+
+        Button scanBtn = makeBtn("🔍 إعادة البحث عن التلفاز في الشبكة", "#38BDF8", "#0F172A");
         scanBtn.setOnClickListener(v -> discoverTvOnWifi(false));
         pairCard.addView(scanBtn);
 
@@ -130,11 +225,11 @@ public class PhoneMainActivity extends AppCompatActivity {
         ipEdit.setText(prefs.getString("tv_ip", ""));
         pairCard.addView(ipEdit);
 
-        pinEdit = makeInput("أدخل رمز PIN الظاهر على يسار التلفاز (مرة واحدة فقط)");
+        pinEdit = makeInput("أو أدخل رمز PIN الظاهر على يسار التلفاز");
         pinEdit.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
         pairCard.addView(pinEdit);
 
-        Button pairBtn = makeBtn("🔗 اقتران دائم بالتلفاز", "#22C55E", "#0F172A");
+        Button pairBtn = makeBtn("🔗 اقتران يدوي بالتلفاز", "#1E40AF", "#FFFFFF");
         pairBtn.setOnClickListener(v -> doPairWithTv());
         pairCard.addView(pairBtn);
         root.addView(pairCard);
@@ -261,6 +356,10 @@ public class PhoneMainActivity extends AppCompatActivity {
         keysCard.addView(keyResultBox);
         controlContainer.addView(keysCard);
 
+        Button copyPairBtn = makeBtn("📋 نسخ كود الربط السريع", "#334155", "#FFFFFF");
+        copyPairBtn.setOnClickListener(v -> copyCurrentPairCode());
+        controlContainer.addView(copyPairBtn);
+
         Button unpairBtn = makeBtn("🔓 تغيير التلفاز / إعادة الاقتران", "#7F1D1D", "#FFFFFF");
         unpairBtn.setOnClickListener(v -> {
             prefs.edit().remove("tv_token").apply();
@@ -271,6 +370,41 @@ public class PhoneMainActivity extends AppCompatActivity {
         root.addView(controlContainer);
         scroll.addView(root);
         setContentView(scroll);
+    }
+
+    private void launchQrScanner() {
+        ScanOptions opts = new ScanOptions();
+        opts.setDesiredBarcodeFormats(ScanOptions.QR_CODE);
+        opts.setPrompt("وجّه الكاميرا نحو رمز QR الظاهر على يسار شاشة التلفاز");
+        opts.setBeepEnabled(true);
+        opts.setOrientationLocked(false);
+        qrScannerLauncher.launch(opts);
+    }
+
+    private void copyCurrentPairCode() {
+        String ip = prefs.getString("tv_ip", "");
+        String tok = prefs.getString("tv_token", "");
+        if (ip.isEmpty() || tok.isEmpty()) return;
+        String code = "kikont://pair?ip=" + ip + "&token=" + tok;
+        ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+        if (cm != null) {
+            cm.setPrimaryClip(ClipData.newPlainText("KikontPair", code));
+            Toast.makeText(this, "✅ تم نسخ كود الربط السريع!", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void pastePairingCodeFromClipboard() {
+        ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+        if (cm == null || !cm.hasPrimaryClip() || cm.getPrimaryClip() == null
+                || cm.getPrimaryClip().getItemCount() == 0) {
+            Toast.makeText(this, "الحافظة فارغة — انسخ الكود أولاً", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        CharSequence cs = cm.getPrimaryClip().getItemAt(0).coerceToText(this);
+        String raw = cs == null ? "" : cs.toString().trim();
+        if (!handleScannedOrPasted(raw)) {
+            Toast.makeText(this, "تم اللصق: " + raw, Toast.LENGTH_SHORT).show();
+        }
     }
 
     private void updatePairingState() {
@@ -284,13 +418,13 @@ public class PhoneMainActivity extends AppCompatActivity {
     private void discoverTvOnWifi(boolean silentReconnect) {
         if (silentReconnect && isReconnecting) return;
         if (silentReconnect) isReconnecting = true;
-        else pairStatus.setText("⏳ جارٍ البحث التلقائي عن التلفاز في الشبكة...");
+        else pairStatus.setText("⏳ جارٍ البحث التلقائي عن التلفاز — أو اضغط «مسح رمز QR» مباشرة:");
 
         String myIp = getLocalIpAddress();
         int lastDot = myIp.lastIndexOf('.');
         if (lastDot <= 0) {
             isReconnecting = false;
-            if (!silentReconnect) pairStatus.setText("⚠️ تأكد من اتصالك بنفس Wi-Fi التلفاز");
+            if (!silentReconnect) pairStatus.setText("📷 اضغط «مسح رمز QR» للربط الفوري مع التلفاز:");
             return;
         }
         String subnet = myIp.substring(0, lastDot + 1);
@@ -322,7 +456,7 @@ public class PhoneMainActivity extends AppCompatActivity {
                                         refreshTvStatus();
                                     } else {
                                         ipEdit.setText(candidate);
-                                        pairStatus.setText("✅ تم العثور على التلفاز: " + model + " (" + candidate + ")\nأدخل الرمز الظاهر على التلفاز:");
+                                        pairStatus.setText("✅ تم العثور على التلفاز: " + model + " (" + candidate + ")\nأدخل الرمز أو امسح QR:");
                                     }
                                 });
                             }
@@ -336,7 +470,7 @@ public class PhoneMainActivity extends AppCompatActivity {
             try { scanPool.awaitTermination(4, TimeUnit.SECONDS); } catch (InterruptedException ignored) {}
             isReconnecting = false;
             if (!found.get() && !silentReconnect) {
-                mainHandler.post(() -> pairStatus.setText("⚠️ لم يُعثر تلقائياً — تأكد أن التطبيق مفتوح على التلفاز."));
+                mainHandler.post(() -> pairStatus.setText("📷 اضغط زر «مسح رمز QR» أعلاه للربط الفوري بالتلفاز:"));
             }
         });
     }
@@ -359,7 +493,7 @@ public class PhoneMainActivity extends AppCompatActivity {
         String ip = ipEdit.getText().toString().trim();
         String pin = pinEdit.getText().toString().trim();
         if (ip.isEmpty() || pin.isEmpty()) {
-            Toast.makeText(this, "أدخل IP ورمز PIN", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "أدخل IP ورمز PIN أو امسح QR", Toast.LENGTH_SHORT).show();
             return;
         }
         executor.execute(() -> {
@@ -440,7 +574,7 @@ public class PhoneMainActivity extends AppCompatActivity {
                     //noinspection ResultOfMethodCallIgnored
                     f.delete();
                     mainHandler.post(() -> {
-                        Toast.makeText(this, "تعذر الاتصال بالتلفاز — جارٍ البحث عن التلفاز...", Toast.LENGTH_SHORT).show();
+                        Toast.makeText(this, "تعذر الاتصال بالتلفاز — جارٍ البحث...", Toast.LENGTH_SHORT).show();
                         resetMicButton();
                         discoverTvOnWifi(true);
                     });
